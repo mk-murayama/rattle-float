@@ -1,0 +1,190 @@
+#![dialect(Rust)]
+mod float;
+use float::{f32, f64};
+
+#[accounts]
+struct Read {
+    #[signer]
+    viewer: Account,
+}
+
+#[error]
+enum FloatError {
+    /// Input outside the destination integer domain.
+    InvalidInteger,
+}
+
+fn report(bits: u64) -> u64 {
+    sol::log_u64(bits, 0, 0, 0, 0);
+    0
+}
+
+#[instruction(0)]
+fn add32(a: &Read, x: u32, y: u32) -> u64 {
+    report(f32::add(x, y) as u64)
+}
+
+#[instruction(1)]
+fn sub32(a: &Read, x: u32, y: u32) -> u64 {
+    report(f32::sub(x, y) as u64)
+}
+
+#[instruction(2)]
+fn mul32(a: &Read, x: u32, y: u32) -> u64 {
+    report(f32::mul(x, y) as u64)
+}
+
+#[instruction(3)]
+fn div32(a: &Read, x: u32, y: u32) -> u64 {
+    report(f32::div(x, y) as u64)
+}
+
+#[instruction(4)]
+fn sqrt32(a: &Read, x: u32) -> u64 {
+    report(f32::sqrt(x) as u64)
+}
+
+#[instruction(5)]
+fn compare32(a: &Read, x: u32, y: u32) -> u64 {
+    sol::log_u64(f32::eq(x, y) as u64, f32::lt(x, y) as u64,
+        f32::le(x, y) as u64, f32::is_finite(x) as u64, f32::is_nan(x) as u64);
+    0
+}
+
+#[instruction(6)]
+fn from_i32(a: &Read, n: i32) -> u64 {
+    report(f32::from_i32(n) as u64)
+}
+
+#[instruction(7)]
+fn to_i32(a: &Read, x: u32) -> u64 {
+    if let Some(n) = f32::to_i32(x) { return report(n as u32 as u64); }
+    FloatError::InvalidInteger
+}
+
+// One step around a tilted unit circle. Feed log words 0 and 1 back
+// as the next input, starting at (1.0, 0.0). Angles advance by 1.5°.
+#[instruction(8)]
+fn orbit32(a: &Read, x: u32, y: u32) -> u64 {
+    let c = 0x3f7f_e98bu32; // cos(1.5°)
+    let s = 0x3cd6_710au32; // sin(1.5°)
+    let u = f32::sub(f32::mul(c, x), f32::mul(s, y));
+    let v = f32::add(f32::mul(s, x), f32::mul(c, y));
+
+    // Tilt with cos = 0.6 and sin = 0.8. Project with focal length 4.
+    let focal = 0x4080_0000u32;
+    let depth = f32::add(focal, f32::mul(0x3f4c_cccd, v));
+    let scale = f32::div(focal, depth);
+    let px = f32::mul(u, scale);
+    let py = f32::mul(f32::mul(0x3f19_999a, v), scale);
+
+    // Test the projected point against the disk at (0.5, -0.65), r = 0.16.
+    let dx = f32::sub(px, 0x3f00_0000);
+    let dy = f32::sub(py, 0xbf26_6666);
+    let r = 0x3e23_d70au32;
+    let d2 = f32::add(f32::mul(dx, dx), f32::mul(dy, dy));
+    let hit = f32::le(d2, f32::mul(r, r));
+    sol::log_u64(u as u64, v as u64, px as u64, py as u64, hit as u64);
+    0
+}
+
+#[instruction(9)]
+fn from_u32(a: &Read, n: u32) -> u64 {
+    report(f32::from_u32(n) as u64)
+}
+
+#[instruction(10)]
+fn to_u32(a: &Read, x: u32) -> u64 {
+    if let Some(n) = f32::to_u32(x) { return report(n as u64); }
+    FloatError::InvalidInteger
+}
+
+#[instruction(11)]
+fn widen(a: &Read, x: u32) -> u64 {
+    report(f64::from_f32(x))
+}
+
+#[instruction(16)]
+fn add64(a: &Read, x: u64, y: u64) -> u64 {
+    report(f64::add(x, y))
+}
+
+#[instruction(17)]
+fn sub64(a: &Read, x: u64, y: u64) -> u64 {
+    report(f64::sub(x, y))
+}
+
+#[instruction(18)]
+fn mul64(a: &Read, x: u64, y: u64) -> u64 {
+    report(f64::mul(x, y))
+}
+
+#[instruction(19)]
+fn div64(a: &Read, x: u64, y: u64) -> u64 {
+    report(f64::div(x, y))
+}
+
+#[instruction(20)]
+fn sqrt64(a: &Read, x: u64) -> u64 {
+    report(f64::sqrt(x))
+}
+
+#[instruction(21)]
+fn compare64(a: &Read, x: u64, y: u64) -> u64 {
+    sol::log_u64(f64::eq(x, y) as u64, f64::lt(x, y) as u64,
+        f64::le(x, y) as u64, f64::is_finite(x) as u64, f64::is_nan(x) as u64);
+    0
+}
+
+#[instruction(22)]
+fn from_i64(a: &Read, n: i64) -> u64 {
+    report(f64::from_i64(n))
+}
+
+#[instruction(23)]
+fn to_i64(a: &Read, x: u64) -> u64 {
+    if let Some(n) = f64::to_i64(x) { return report(n as u64); }
+    FloatError::InvalidInteger
+}
+
+// One step around a tilted unit circle. Feed log words 0 and 1 back
+// as the next input, starting at (1.0, 0.0). Angles advance by 1.5°.
+#[instruction(24)]
+fn orbit64(a: &Read, x: u64, y: u64) -> u64 {
+    let c = 0x3fef_fd31_5bbf_4275u64; // cos(1.5°)
+    let s = 0x3f9a_ce21_4390_ca90u64; // sin(1.5°)
+    let u = f64::sub(f64::mul(c, x), f64::mul(s, y));
+    let v = f64::add(f64::mul(s, x), f64::mul(c, y));
+
+    // Tilt with cos = 0.6 and sin = 0.8. Project with focal length 4.
+    let focal = 0x4010_0000_0000_0000u64;
+    let depth = f64::add(focal, f64::mul(0x3fe9_9999_9999_999a, v));
+    let scale = f64::div(focal, depth);
+    let px = f64::mul(u, scale);
+    let py = f64::mul(f64::mul(0x3fe3_3333_3333_3333, v), scale);
+
+    // Test the projected point against the disk at (0.5, -0.65), r = 0.16.
+    let dx = f64::sub(px, 0x3fe0_0000_0000_0000);
+    let dy = f64::sub(py, 0xbfe4_cccc_cccc_cccd);
+    let r = 0x3fc4_7ae1_47ae_147bu64;
+    let d2 = f64::add(f64::mul(dx, dx), f64::mul(dy, dy));
+    let hit = f64::le(d2, f64::mul(r, r));
+    sol::log_u64(u, v, px, py, hit as u64);
+    0
+}
+
+#[instruction(25)]
+fn from_u64(a: &Read, n: u64) -> u64 {
+    report(f64::from_u64(n))
+}
+
+#[instruction(26)]
+fn to_u64(a: &Read, x: u64) -> u64 {
+    if let Some(n) = f64::to_u64(x) { return report(n); }
+    FloatError::InvalidInteger
+}
+
+#[instruction(27)]
+fn narrow(a: &Read, x: u64) -> u64 {
+    report(f32::from_f64(x) as u64)
+}

@@ -1,0 +1,118 @@
+:root {
+  font: 16px/1.55 system-ui, "Noto Sans CJK JP", sans-serif;
+  color: #142038;
+  background: #f5f7fb;
+  --border: #dce2eb;
+  --muted: #596a80;
+  --accent: #224ee4;
+  --mono: ui-monospace, "Cascadia Mono", "Liberation Mono", monospace;
+  --sign: #a14087;
+  --exp: #2051c9;
+  --frac: #067661;
+}
+* { box-sizing: border-box }
+body, h1, h2, p { margin: 0 }
+header, main { width: min(1120px, 92%); margin: auto }
+header, .brand, .legend, .legend > span, .buttons, .heading, .axis div, .key,
+.stat, footer, button { display: flex; align-items: center }
+header { height: 82px; border-bottom: 1px solid var(--border); gap: 20px }
+.brand { gap: 12px; font-size: 23px; letter-spacing: -.8px; font-weight: 740 }
+.meta { border-left: 1px solid #cdd5df; padding-left: 20px; color: var(--muted); font-size: 14px }
+.meta span { color: #99a6b7; margin: 0 5px }
+h1 { margin-top: 32px; font-size: clamp(25px, 3vw, 34px); letter-spacing: -.03em }
+.intro { font-size: 15px; color: var(--muted); margin: 6px 0 24px }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 364px; gap: 22px }
+section {
+  background: white;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  overflow: hidden;
+  box-shadow: 0 3px 8px #1a315407;
+}
+.player, .inspector, .plot { display: flex; flex-direction: column }
+.plot { background: #101e34; flex: 1; justify-content: center; position: relative; padding-top: 40px }
+.legend { color: #e2eaf4; font-size: 13px; gap: 24px; position: absolute; top: 17px; left: 24px; right: 24px }
+.legend > span { gap: 8px }
+.legend i { width: 10px; height: 10px; border-radius: 50%; background: #5ff5cf }
+.legend span + span i { border: 2px solid #ffb86b; background: transparent }
+.legend b { margin-left: auto; font: 14px var(--mono); color: #9fb2cc }
+#chart { display: block; width: 100%; max-height: 460px }
+.ticks { fill: #99adc3; font: 15px var(--mono); text-anchor: middle }
+.contact #disk { fill: #ffb86b85 }
+.contact #disk circle { stroke-width: 4px }
+.controls { padding: 20px 24px 18px }
+input { display: block; width: 100%; accent-color: var(--accent); margin: 0 0 12px; cursor: pointer }
+button, select {
+  border: 0; border-radius: 9px; background: transparent; cursor: pointer;
+  color: inherit; font: inherit; font-weight: 600; padding: 0; justify-content: center;
+}
+button:hover, select:hover { background: #ebeff8 }
+:focus-visible { outline: 3px solid #638df6; outline-offset: 2px }
+#lang, select { margin-left: auto; font-size: 14px; border: 1px solid var(--border); padding: 6px 12px }
+.buttons { gap: 8px }
+.buttons button { width: 40px; height: 40px; border-radius: 50% }
+.buttons svg { height: 23px; width: 23px; fill: currentColor }
+#play { background: var(--accent); color: white; width: 46px; height: 46px }
+#play:hover { background: #163ab1 }
+.counter { margin-left: 10px; font: 15px var(--mono); color: var(--muted); white-space: nowrap }
+.counter b { color: #142038 }
+.inspector { padding: 24px; justify-content: space-between; gap: 16px }
+.heading, .stat, footer { justify-content: space-between }
+h2 { font-size: 19px; letter-spacing: -.025em }
+.modes { display: flex; gap: 2px; border-radius: 9px; background: #eef1f7; padding: 3px }
+.modes button { color: var(--muted); font: bold 14px var(--mono); padding: 6px 12px; border-radius: 7px }
+.modes button[aria-pressed=true] { background: white; color: var(--accent); box-shadow: 0 1px 4px #27376b21 }
+.axis b { font: bold 16px var(--mono); color: var(--accent) }
+.axis output { margin-left: 12px; font: bold 20px var(--mono); letter-spacing: -.5px }
+.axis code { display: block; margin: 5px 0 0 24px; color: var(--muted); font: 13px var(--mono) }
+.axis .bits { margin-top: 10px; display: grid; grid-template-columns: repeat(32, 1fr); gap: 2px 1px; font: 12px var(--mono) }
+.bits span { text-align: center; padding: 3px 0; border-radius: 2px }
+.bits .sign { color: var(--sign); background: #fae8f5 }
+.bits .exp { color: var(--exp); background: #e3ebff }
+.bits .frac { color: var(--frac); background: #ddf6ed }
+.key { gap: 18px; color: var(--muted); font-size: 12px }
+.key span::before, #hit::before {
+  content: ""; display: inline-block; width: 8px; height: 8px;
+  border-radius: 2px; background: var(--sign); margin-right: 6px;
+}
+.key span:nth-child(2)::before { background: var(--exp) }
+.key span:nth-child(3)::before { background: var(--frac) }
+hr { margin: 0; border: 0; height: 1px; background: var(--border) }
+.stat { color: var(--muted); font-size: 14px }
+.stat strong { font: bold 16px var(--mono); color: #142038 }
+#hit { color: #066953; background: #e4f8f0; padding: 4px 12px; border-radius: 20px; font-size: 13px }
+#hit::before { border-radius: 50%; background: currentColor }
+.contact #hit { color: #994600; background: #ffeddc }
+#jump { gap: 10px; background: #eef3ff; color: var(--accent); padding: 13px 0; font-size: 15px }
+#jump:hover { background: #dee8ff }
+#jump svg { width: 20px; height: 20px }
+footer { gap: 16px; font-size: 13px; margin: 20px 0 30px; color: var(--muted) }
+small { font-size: inherit }
+footer span { font-family: var(--mono); white-space: nowrap }
+@media (max-width: 960px) {
+  .layout { grid-template-columns: 1fr; gap: 16px }
+  main, header { max-width: 720px }
+  .inspector { gap: 18px; padding: 22px }
+  .axis .bits { font-size: 15px }
+  .key { gap: 14px }
+  footer { flex-wrap: wrap }
+}
+@media (max-width: 540px) {
+  header { height: 64px }
+  .brand { font-size: 20px; gap: 10px }
+  .brand svg { width: 30px }
+  .meta { display: none }
+  h1 { margin-top: 20px }
+  .intro { font-size: 14px; margin-bottom: 16px }
+  .controls { padding: 12px }
+  .buttons { gap: 2px }
+  .buttons button { width: 34px }
+  select { padding: 5px 3px }
+  .counter { margin-left: 6px; font-size: 13px }
+  .ticks { font-size: 21px }
+  .legend { top: 12px; left: 16px; right: 16px; font-size: 12px }
+  .inspector { padding: 18px }
+  .axis .bits { font-size: min(3.2vw, 14px); gap: 2px 0 }
+  .axis output { font-size: min(4.65vw, 19px); margin-left: 8px }
+  .axis code { font-size: 12px }
+}

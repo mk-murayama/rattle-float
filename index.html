@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Rattle Float · LiteSVM</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg viewBox="0 0 40 40" width="36" height="36" aria-hidden="true">
+        <rect width="40" height="40" rx="10" fill="#224ee4"/>
+        <g transform="rotate(-34 20 20)" fill="none" stroke="white" stroke-width="2.2">
+          <ellipse cx="20" cy="20" rx="15" ry="7"/>
+          <circle cx="20" cy="20" r="3" fill="white"/>
+          <circle cx="32" cy="16" r="3" fill="#5ff5cf" stroke="#224ee4" stroke-width="1.2"/>
+        </g>
+      </svg>
+      Rattle Float
+    </div>
+    <div class="meta">Solana <span>/</span> sBPF v3</div>
+    <button id="lang" type="button">English</button>
+  </header>
+  <main>
+    <h1 data-en="Orbit playback">軌道シミュレーション</h1>
+    <p class="intro" data-en="Replay 240 frames of rotation, perspective projection and collision tests recorded in LiteSVM.">回転・透視投影・衝突判定を LiteSVM で計算した、240 フレームの記録を再生します。</p>
+    <div class="layout">
+      <section class="player">
+        <div class="plot">
+          <div class="legend">
+            <span><i></i><span data-en="Projected point">投影点</span></span>
+            <span><i></i><span data-en="Target disk">判定円</span></span>
+            <b>XY</b>
+          </div>
+          <svg id="chart" viewBox="0 0 720 450" aria-label="XY" role="img">
+            <defs>
+              <pattern id="grid" patternUnits="userSpaceOnUse" width="65" height="65" x="360" y="192">
+                <path d="M65 0H0V65" fill="none" stroke="#263751" stroke-width="1.3"/>
+              </pattern>
+              <radialGradient id="halo">
+                <stop stop-color="#5ff5cf" stop-opacity=".5"/>
+                <stop offset="1" stop-color="#5ff5cf" stop-opacity="0"/>
+              </radialGradient>
+              <pattern id="stripes" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(40)">
+                <path d="M0 0V7" stroke="#ffb86b" stroke-opacity=".35" stroke-width="3"/>
+              </pattern>
+            </defs>
+            <rect width="720" height="450" fill="url(#grid)"/>
+            <path d="M0 192H720 M360 0V450" stroke="#47617b" stroke-width="1.3"/>
+            <g class="ticks">
+              <text x="230" y="216">−0.5</text><text x="490" y="216">0.5</text>
+              <text x="344" y="216">0</text><text x="331" y="88">0.5</text>
+              <text x="328" y="327">−0.5</text><text x="690" y="182">X</text><text x="376" y="24">Y</text>
+            </g>
+            <path id="track" fill="none" stroke="#648ba0" stroke-width="2.2"/>
+            <g id="marks" fill="#9abcca"></g>
+            <g id="disk" transform="translate(490 361)">
+              <circle r="41.6" fill="url(#stripes)" stroke="#ffb86b" stroke-width="2"/>
+              <path d="M-6 0H6 M0 -6V6" stroke="#ffb86b" stroke-width="2"/>
+            </g>
+            <g id="tail" stroke="#5ff5cf" stroke-width="4" stroke-linecap="round"></g>
+            <g id="point">
+              <circle r="37" fill="url(#halo)"/>
+              <circle r="14" fill="none" stroke="#5ff5cf" stroke-opacity=".7"/>
+              <circle r="7" fill="#5ff5cf" stroke="white" stroke-width="2.5"/>
+            </g>
+          </svg>
+        </div>
+        <div class="controls">
+          <input id="seek" type="range" min="1" max="240" value="1" aria-label="Frame">
+          <div class="buttons">
+            <button id="prev" aria-label="Previous frame"><svg viewBox="0 0 24 24"><path d="M5 5h2v14H5zm14 0L8 12l11 7z"/></svg></button>
+            <button id="play" aria-label="Play"><svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg></button>
+            <button id="next" aria-label="Next frame"><svg viewBox="0 0 24 24"><path d="M17 5h2v14h-2zM5 5v14l11-7z"/></svg></button>
+            <div class="counter"><b id="frame"></b> / 240</div>
+            <select id="speed" aria-label="Playback speed">
+              <option value="0.25">0.25×</option><option value="0.5">0.5×</option>
+              <option value="1" selected>1×</option><option value="2">2×</option>
+            </select>
+          </div>
+        </div>
+      </section>
+      <section class="inspector">
+        <div class="heading">
+          <h2 data-en="Coordinates">投影座標</h2>
+          <div class="modes">
+            <button id="f32" aria-pressed="false">f32</button>
+            <button id="f64" aria-pressed="true">f64</button>
+          </div>
+        </div>
+        <div class="axis">
+          <div><b>X</b><output id="x"></output></div><code id="xhex"></code>
+          <div class="bits" id="xbits" aria-hidden="true"></div>
+        </div>
+        <div class="axis">
+          <div><b>Y</b><output id="y"></output></div><code id="yhex"></code>
+          <div class="bits" id="ybits" aria-hidden="true"></div>
+        </div>
+        <div class="key">
+          <span data-en="Sign">符号</span><span data-en="Exponent">指数部</span><span data-en="Fraction">仮数部</span>
+        </div>
+        <hr>
+        <div class="stat"><span data-en="Compute units">消費 CU</span><strong id="cost"></strong></div>
+        <div class="stat"><span data-en="Collision test">衝突判定</span><b id="hit"></b></div>
+        <button id="jump">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="7.5"/><path d="M12 1v6m0 10v6M1 12h6m10 0h6"/></svg>
+          <span data-en="Jump to first contact">最初の衝突へ移動</span>
+        </button>
+      </section>
+    </div>
+    <footer>
+      <small data-en="A hit occurs when the point is inside or on the disk. Center (0.50, −0.65) · radius 0.16">点が円の内側または円周上にあると衝突です。中心 (0.50, −0.65) ・ 半径 0.16</small>
+      <span>rattlec 0.4.0 &nbsp; / &nbsp; LiteSVM</span>
+    </footer>
+  </main>
+  <script src="trace.js"></script>
+  <script src="orbit.js"></script>
+</body>
+</html>

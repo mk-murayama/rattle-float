@@ -1,0 +1,284 @@
+// Rattle Float. Copy this file next to your program and use float::{f32, f64}.
+// Values are raw IEEE 754 bits. Arithmetic rounds to nearest, ties to even.
+// The host tests compile this exact file as Rust, without a translation step.
+
+pub mod f32 {
+    pub const ZERO: u32 = 0;
+    pub const ONE: u32 = 0x3f80_0000;
+    pub const PI: u32 = 0x4049_0fdb;
+    pub const INFINITY: u32 = 0x7f80_0000;
+    pub const NAN: u32 = 0x7fc0_0000;
+    const SIGN: u32 = 0x8000_0000;
+
+    pub fn neg(x: u32) -> u32 { x ^ SIGN }
+    pub fn abs(x: u32) -> u32 { x & 0x7fff_ffff }
+    pub fn is_nan(x: u32) -> bool { abs(x) > INFINITY }
+    pub fn is_finite(x: u32) -> bool { abs(x) < INFINITY }
+    pub fn eq(a: u32, b: u32) -> bool {
+        (a == b && !is_nan(a)) || abs(a | b) == 0
+    }
+    pub fn lt(a: u32, b: u32) -> bool {
+        if is_nan(a) || is_nan(b) || abs(a | b) == 0 { return false; }
+        if (a ^ b) & SIGN != 0 { return a & SIGN != 0; }
+        if a & SIGN == 0 { a < b } else { a > b }
+    }
+    pub fn le(a: u32, b: u32) -> bool { lt(a, b) || eq(a, b) }
+
+    pub fn from_i32(x: i32) -> u32 {
+        super::pack(((x as u32) & SIGN) as u64, x.unsigned_abs() as u64, 26, 23, 127) as u32
+    }
+    pub fn from_u32(x: u32) -> u32 { super::pack(0, x as u64, 26, 23, 127) as u32 }
+    pub fn to_i32(x: u32) -> Option<i32> {
+        if x == 0xcf00_0000 { return Some(i32::MIN); }
+        if let Some(n) = super::integer(abs(x) as u64, 23, 127, 30) {
+            if x & SIGN == 0 { return Some(n as i32); }
+            return Some(-(n as i32));
+        }
+        None
+    }
+    pub fn to_u32(x: u32) -> Option<u32> {
+        if x > SIGN { return None; }
+        if let Some(n) = super::integer(abs(x) as u64, 23, 127, 31) {
+            return Some(n as u32);
+        }
+        None
+    }
+    pub fn from_f64(x: u64) -> u32 {
+        let mag = super::f64::abs(x);
+        let sign = (x >> 32) as u32 & SIGN;
+        if mag == 0 { return sign; }
+        if mag == super::f64::INFINITY { return sign | INFINITY; }
+        if mag > super::f64::INFINITY { return NAN; }
+        let (m, e) = super::unpack(mag, 52, 1023);
+        super::pack(sign as u64, super::shift_jam(m, 26), e, 23, 127) as u32
+    }
+
+    pub fn add(a: u32, b: u32) -> u32 { super::add_bits(a as u64, b as u64, false) as u32 }
+    pub fn sub(a: u32, b: u32) -> u32 { add(a, neg(b)) }
+    pub fn mul(a: u32, b: u32) -> u32 { super::mul_bits(a as u64, b as u64, false) as u32 }
+    pub fn div(a: u32, b: u32) -> u32 { super::div_bits(a as u64, b as u64, false) as u32 }
+    pub fn sqrt(x: u32) -> u32 { super::sqrt_bits(x as u64, false) as u32 }
+}
+
+pub mod f64 {
+    pub const ZERO: u64 = 0;
+    pub const ONE: u64 = 0x3ff0_0000_0000_0000;
+    pub const PI: u64 = 0x4009_21fb_5444_2d18;
+    pub const INFINITY: u64 = 0x7ff0_0000_0000_0000;
+    pub const NAN: u64 = 0x7ff8_0000_0000_0000;
+    const SIGN: u64 = 0x8000_0000_0000_0000;
+
+    pub fn neg(x: u64) -> u64 { x ^ SIGN }
+    pub fn abs(x: u64) -> u64 { x & 0x7fff_ffff_ffff_ffff }
+    pub fn is_nan(x: u64) -> bool { abs(x) > INFINITY }
+    pub fn is_finite(x: u64) -> bool { abs(x) < INFINITY }
+    pub fn eq(a: u64, b: u64) -> bool {
+        (a == b && !is_nan(a)) || abs(a | b) == 0
+    }
+    pub fn lt(a: u64, b: u64) -> bool {
+        if is_nan(a) || is_nan(b) || abs(a | b) == 0 { return false; }
+        if (a ^ b) & SIGN != 0 { return a & SIGN != 0; }
+        if a & SIGN == 0 { a < b } else { a > b }
+    }
+    pub fn le(a: u64, b: u64) -> bool { lt(a, b) || eq(a, b) }
+
+    pub fn from_i64(x: i64) -> u64 {
+        super::pack((x as u64) & SIGN, x.unsigned_abs(), 55, 52, 1023)
+    }
+    pub fn from_u64(x: u64) -> u64 { super::pack(0, x, 55, 52, 1023) }
+    pub fn to_i64(x: u64) -> Option<i64> {
+        if x == 0xc3e0_0000_0000_0000 { return Some(i64::MIN); }
+        if let Some(n) = super::integer(abs(x), 52, 1023, 62) {
+            if x & SIGN == 0 { return Some(n as i64); }
+            return Some(-(n as i64));
+        }
+        None
+    }
+    pub fn to_u64(x: u64) -> Option<u64> {
+        if x > SIGN { return None; }
+        super::integer(abs(x), 52, 1023, 63)
+    }
+    pub fn from_f32(x: u32) -> u64 {
+        let mag = super::f32::abs(x);
+        let sign = ((x as u64) << 32) & SIGN;
+        if mag == 0 { return sign; }
+        if mag == super::f32::INFINITY { return sign | INFINITY; }
+        if mag > super::f32::INFINITY { return NAN; }
+        let (m, e) = super::unpack(mag as u64, 23, 127);
+        super::pack(sign, m << 32, e, 52, 1023)
+    }
+
+    pub fn add(a: u64, b: u64) -> u64 { super::add_bits(a, b, true) }
+    pub fn sub(a: u64, b: u64) -> u64 { add(a, neg(b)) }
+    pub fn mul(a: u64, b: u64) -> u64 { super::mul_bits(a, b, true) }
+    pub fn div(a: u64, b: u64) -> u64 { super::div_bits(a, b, true) }
+    pub fn sqrt(x: u64) -> u64 { super::sqrt_bits(x, true) }
+}
+
+// Sign mask, infinity, number of explicit fraction bits and exponent bias.
+// Both formats use the same rounding path. No conversion through binary64
+// occurs during a binary32 operation.
+fn format(wide: bool) -> (u64, u64, i64, i64) {
+    if wide { (0x8000_0000_0000_0000, f64::INFINITY, 52, 1023) }
+    else { (0x8000_0000, f32::INFINITY as u64, 23, 127) }
+}
+
+fn nan(wide: bool) -> u64 {
+    if wide { f64::NAN } else { f32::NAN as u64 }
+}
+
+// Left-normalize a nonzero significand. The largest shift is 55 bits.
+fn normalize(mut m: u64, mut e: i64, target: u64) -> (u64, i64) {
+    while m < target >> 8 {
+        m <<= 8;
+        e -= 8;
+    }
+    while m < target {
+        m <<= 1;
+        e -= 1;
+    }
+    (m, e)
+}
+
+// For finite nonzero magnitudes return (m, e) with value m * 2^(e-f).
+// The hidden bit is explicit here, including for normalized subnormals.
+fn unpack(x: u64, f: i64, bias: i64) -> (u64, i64) {
+    let hidden = 1u64 << f;
+    if x < hidden { return normalize(x, 1 - bias, hidden); }
+    ((x & (hidden - 1)) | hidden, (x >> f) as i64 - bias)
+}
+
+// Any discarded nonzero bit sets the sticky bit, even for large gaps.
+fn shift_jam(x: u64, n: i64) -> u64 {
+    if n >= 64 { return (x != 0) as u64; }
+    let high = x >> n;
+    high | ((high << n) != x) as u64
+}
+
+// Magnitude = m * 2^(e-f-3). Below the significand keep three bits
+// (guard, round and sticky) until the final rounding decision.
+fn pack(sign: u64, mut m: u64, mut e: i64, f: i64, bias: i64) -> u64 {
+    if m == 0 { return sign; }
+    let target = 1u64 << (f + 3);
+    while m >= target << 1 {
+        m = (m >> 1) | (m & 1);
+        e += 1;
+    }
+    if m < target {
+        let (normalized, exponent) = normalize(m, e, target);
+        m = normalized;
+        e = exponent;
+    }
+    if e > bias { return sign | ((2 * bias + 1) as u64) << f; }
+    let min_exp = 1 - bias;
+    if e < min_exp {
+        m = shift_jam(m, min_exp - e);
+        e = min_exp;
+    }
+    // Add the hidden bit into the exponent. A rounding carry promotes
+    // subnormals to normal values and the largest binade to infinity.
+    let mut bits = (((e - min_exp) as u64) << f) + (m >> 3);
+    if (m & 7) > 4 || (m & 15) == 12 { bits += 1; }
+    sign | bits
+}
+
+// Truncate a magnitude toward zero after checking the destination width.
+fn integer(x: u64, f: i64, bias: i64, max_exp: i64) -> Option<u64> {
+    let e = (x >> f) as i64 - bias;
+    if e < 0 { return Some(0); }
+    if e > max_exp { return None; }
+    let (m, _) = unpack(x, f, bias);
+    if e >= f { Some(m << (e - f)) } else { Some(m >> (f - e)) }
+}
+
+fn add_bits(a: u64, b: u64, wide: bool) -> u64 {
+    let (mask, inf, f, bias) = format(wide);
+    // Sorting by magnitude makes the subtraction nonnegative.
+    let (hi, lo) = if a & !mask >= b & !mask { (a, b) } else { (b, a) };
+    let x = hi & !mask;
+    let y = lo & !mask;
+    let same_sign = (hi ^ lo) & mask == 0;
+    if x > inf || (x == inf && y == inf && !same_sign) { return nan(wide); }
+    if x == inf { return hi; }
+    if x == y && !same_sign { return 0; }
+    if y == 0 { return hi; }
+    let (mx, ex) = unpack(x, f, bias);
+    let (my, ey) = unpack(y, f, bias);
+    let left = mx << 3;
+    let right = shift_jam(my << 3, ex - ey);
+    let m = if same_sign { left + right } else { left - right };
+    pack(hi & mask, m, ex, f, bias)
+}
+
+fn mul_bits(a: u64, b: u64, wide: bool) -> u64 {
+    let (mask, inf, f, bias) = format(wide);
+    let sign = (a ^ b) & mask;
+    let x = a & !mask;
+    let y = b & !mask;
+    if x > inf || y > inf { return nan(wide); }
+    if x == inf || y == inf {
+        if x == 0 || y == 0 { return nan(wide); }
+        return sign | inf;
+    }
+    if x == 0 || y == 0 { return sign; }
+    let (mx, ex) = unpack(x, f, bias);
+    let (my, ey) = unpack(y, f, bias);
+    // Exact products use up to 106 or 48 bits. Shift by f-3.
+    let m = if wide {
+        let p = mx as u128 * my as u128;
+        (p >> 49) as u64 | ((p & ((1u128 << 49) - 1)) != 0) as u64
+    } else {
+        shift_jam(mx * my, 20)
+    };
+    pack(sign, m, ex + ey, f, bias)
+}
+
+fn div_bits(a: u64, b: u64, wide: bool) -> u64 {
+    let (mask, inf, f, bias) = format(wide);
+    let sign = (a ^ b) & mask;
+    let x = a & !mask;
+    let y = b & !mask;
+    if x > inf || y > inf || (x == y && (x == 0 || x == inf)) { return nan(wide); }
+    if x == inf || y == 0 { return sign | inf; }
+    if x == 0 || y == inf { return sign; }
+    let (mx, ex) = unpack(x, f, bias);
+    let (my, ey) = unpack(y, f, bias);
+    let extra = (mx < my) as i64;
+    let m = if wide {
+        let n = (mx as u128) << (55 + extra);
+        let q = n / my as u128;
+        q as u64 | (q * my as u128 != n) as u64
+    } else {
+        let n = mx << (26 + extra);
+        (n / my) | (n % my != 0) as u64
+    };
+    pack(sign, m, ex - ey - extra, f, bias)
+}
+
+fn sqrt_bits(x: u64, wide: bool) -> u64 {
+    let (mask, inf, f, bias) = format(wide);
+    if x & !mask == 0 || x == inf { return x; }
+    if x > inf { return nan(wide); }
+    let (m, e) = unpack(x, f, bias);
+    // Make e even and compute the floor of the scaled square root by
+    // integer Newton iteration from above. A remainder sets sticky.
+    let mut root = 1u64 << (f + 4);
+    let inexact = if wide {
+        let n = (m as u128) << (58 + (e & 1));
+        loop {
+            let next = (root + (n / root as u128) as u64) >> 1;
+            if next >= root { break; }
+            root = next;
+        }
+        root as u128 * root as u128 != n
+    } else {
+        let n = m << (29 + (e & 1));
+        loop {
+            let next = (root + n / root) >> 1;
+            if next >= root { break; }
+            root = next;
+        }
+        root * root != n
+    };
+    pack(0, root | inexact as u64, e >> 1, f, bias)
+}
