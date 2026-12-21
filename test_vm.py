@@ -41,6 +41,7 @@ def run_example(filename):
 
 
 def check_examples():
+    run_example("portable.so")  # A nonzero status fails the transaction.
     result = run_example("example.so")
     message = "Program log: 0x3ff0000000000001, 0x3f800000, 0x0, 0x0, 0x0"
     assert message in result.logs(), result.logs()

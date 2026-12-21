@@ -9,7 +9,8 @@ from pathlib import Path
 from random import Random
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from vm_driver import INTS, MASK, NONE, Driver, build
+from dispatch import INTS, MASK, NONE
+from vm_driver import Driver, build
 
 from rattle_float import DECIMALS, INVALID, decimal_flags, encode
 
@@ -170,7 +171,7 @@ def exercise(vm, p, count, rng):
             check("min", p.bits_for(low), a, b)
             check("max", p.bits_for(high), a, b)
 
-    for i, a in enumerate(words + [random_word(p, rng) for _ in range(count)]):
+    for a in words + [random_word(p, rng) for _ in range(count)]:
         x = p.unpack(a)
         y = p.unpack(random_word(p, rng))
         classification = (
@@ -325,11 +326,15 @@ def main():
     parser.add_argument("--program", type=Path)
     parser.add_argument("--samples", type=int, default=48)
     parser.add_argument("--formats", nargs="+", choices=DECIMALS, default=list(DECIMALS))
+    parser.add_argument(
+        "--native", type=Path, help="also replay each call on a native Rattle driver"
+    )
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
-        vm = Driver(args.program or build(work, DECIMALS))
+        vm = Driver(args.program or build(work, DECIMALS), args.native)
         for name in args.formats:
             exercise(vm, DECIMALS[name], args.samples, Random(1985))
+    vm.finish()
     print(f"{sum(vm.count.values()):,} decimal checks passed across {len(vm.count)} formats")
     ops = (
         "add",

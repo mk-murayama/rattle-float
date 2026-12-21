@@ -1,0 +1,28 @@
+// A plain Rattle caller. Only main needs permission to print.
+use rattle_float::{d64, f64 as binary64, f128, flags, radix, rounding};
+
+fn tenths() -> u64 {
+    let a = d64::from_parts(false, 1, -1);
+    let b = d64::from_parts(false, 2, -1);
+    d64::add(a, b)
+}
+
+#[unconfined]
+fn main() {
+    let sum = tenths();
+    assert_eq!(sum, d64::from_parts(false, 3, -1));
+    let (bits, status) = radix::d64_to_f64_round(sum, rounding::NEAREST_EVEN);
+    assert_eq!(bits, 0x3fd3_3333_3333_3333);
+    assert_eq!(status, flags::INEXACT);
+    // The built-in f64 and the library exchange bits, with no numeric cast.
+    assert_eq!(f64::from_bits(bits), 0.3);
+    assert_eq!(binary64::from_ratio(1, 2), (0.5f64).to_bits());
+    println!("decimal64 0.1 + 0.2 = 0.3, binary64 = {bits:#018x}, flags = {status}");
+
+    let x = f128::add(f128::ONE, f128::EPSILON);
+    assert_eq!(x, f128::next_up(f128::ONE));
+    let (rounded, lost) = binary64::from_f128_round(x, rounding::NEAREST_EVEN);
+    assert_eq!(rounded, binary64::ONE);
+    assert_eq!(lost, flags::INEXACT);
+    println!("binary128 1 + 2^-112 = {x:#034x}, binary64 = {rounded:#018x}, flags = {lost}");
+}

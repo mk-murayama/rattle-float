@@ -157,8 +157,9 @@ def main():
     parser.add_argument("--program", type=Path, required=True)
     parser.add_argument("--samples", type=int, default=64)
     parser.add_argument("--exhaustive", action="store_true")
+    parser.add_argument("--native", type=Path, help="also replay each call on a native Rattle driver")
     args = parser.parse_args()
-    vm = Driver(args.program)
+    vm = Driver(args.program, args.native)
     rng = Random(1737)
     for src in ALL_FORMATS.values():
         dec = src.name in DECIMALS
@@ -175,6 +176,7 @@ def main():
     before = sum(vm.count.values())
     for dst in FORMATS.values():
         parts(vm, dst, rng, args.samples)
+    vm.finish()
     print(
         f"{before:,} conversions and {sum(vm.count.values()) - before:,} binary parts passed"
     )

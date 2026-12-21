@@ -1,0 +1,25 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library")
+
+rattle_library(
+    name = "rattle_float",
+    srcs = [
+        "lib.rt",
+        "rattle_float.rt",
+    ],
+    large = True,
+    root = "lib.rt",
+    sliced = True,
+    visibility = ["//visibility:public"],
+)
+
+# This example uses just two files. The same sources also build with rattlec.
+rattle_binary(
+    name = "portable",
+    srcs = [
+        "portable.rt",
+        "rattle_float.rt",
+    ],
+    large = True,
+    root = "portable.rt",
+    deps = ["@rattle//library/std"],
+)

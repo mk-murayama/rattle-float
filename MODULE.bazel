@@ -1,0 +1,9 @@
+module(name = "rattle_float")
+
+bazel_dep(name = "rattle")
+
+# Default for sibling checkouts. Override with --override_module=rattle=/path/to/rattle/rattle.
+local_path_override(
+    module_name = "rattle",
+    path = "../rattle/rattle",
+)

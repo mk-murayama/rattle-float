@@ -1,0 +1,20 @@
+#![dialect(Rust)]
+// This file and rattle_float.rt compile unchanged on both targets.
+mod rattle_float;
+use rattle_float::float::{f64, flags, rounding};
+use rattle_float::decimal::d64;
+use rattle_float::radix;
+
+fn entrypoint() -> u64 {
+    let a = d64::from_parts(false, 1, -1);
+    let b = d64::from_parts(false, 2, -1);
+    let sum = d64::add(a, b);
+    if sum != d64::from_parts(false, 3, -1) { return 1; }
+
+    let (bits, status) = radix::d64_to_f64_round(sum, rounding::NEAREST_EVEN);
+    if bits != f64::from_ratio(3, 10) { return 2; }
+    if status != flags::INEXACT { return 3; }
+    0
+}
+
+fn main() -> u8 { entrypoint() as u8 }

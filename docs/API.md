@@ -2,7 +2,11 @@
 
 [日本語](API.ja.md) · [Format table](../README.md#choose-a-format) · [Tests and measurements](verification.md)
 
-In Rattle use `mod float;` for binary or `mod decimal;` for decimal. Import each format by name, such as `use float::{f64, rounding, flags};`. Rust re-exports the formats at the crate root. Everything below works on the format’s unsigned storage word, called `T` here. Arithmetic is stateless.
+The [native Rattle package](Rattle.md#dependency) and the Rust crate both re-export formats at the crate root. For example, write `use rattle_float::{d64, f64, flags, rounding};`. To keep access to the built-in `f64`, import the library module as `f64 as binary64`.
+
+For the [single-file module](Rattle.md#portable), write `mod rattle_float;`, then `use rattle_float::float::{f64, flags, rounding};` and `use rattle_float::decimal::d64;`. A Solana program using the individual files can keep `mod float;` and `mod decimal;`.
+
+Everything below works on the format’s unsigned storage word, called `T` here. Arithmetic is stateless.
 
 ## Common operations
 
@@ -54,7 +58,7 @@ Flags are per operation. A caller can accumulate them with bitwise OR. For examp
 - `from_i8` through `from_i128` and `from_u8` through `from_u128` accept the corresponding 8-, 16-, 32-, 64- or 128-bit integer. `to_i8` through `to_u128` truncate toward zero and return `Option<integer>`. Nonfinite inputs and out-of-range truncated results return `None`. Unsigned output rejects negative values except −0.
 - `from_ratio(n: i64,d: i64)`, `from_ratio_u64`, `from_ratio_i128` and `from_ratio_u128` round the exact fraction once. For example `f64::from_ratio(1, 10)` creates the nearest binary64 representation of 0.1.
 - Use the **destination** module for each same-radix conversion, for example `f128::from_f16(x)`, `bf16::from_f80(x)` or `d32::from_d128(x)`. There are 56 binary and 6 decimal directions.
-- For the other 48 directions, use [radix.rt](../radix.rt) with `mod float; mod decimal; mod radix;`, or `use rattle_float::radix;` in Rust. Use `radix::d64_to_f128(x)` or `radix::f128_to_d32_round(x, rounding::DOWN)`. The function name starts with the source format. Each operation rounds only at the destination precision. Binary-to-decimal conversions of exact integers prefer exponent zero. For exact fractions, trailing fractional zeros are removed. Inexact results keep the available precision.
+- For the other 48 directions, write `use rattle_float::radix;`. With individual files, include [radix.rt](../radix.rt) and write `mod float; mod decimal; mod radix;`. Use `radix::d64_to_f128(x)` or `radix::f128_to_d32_round(x, rounding::DOWN)`. The function name starts with the source format. Each operation rounds only at the destination precision. Binary-to-decimal conversions of exact integers prefer exponent zero. For exact fractions, trailing fractional zeros are removed. Inexact results keep the available precision.
 - The [combined example](../precision.rt) converts 1.000000059604644775390625000000001 directly from `d128` to `f32`, yielding `0x3f800001`. A preliminary conversion to `f64` produces an exact halfway value, which rounds to `0x3f800000` in `f32` under nearest-even.
 - Sign edits preserve all other bits. Arithmetic with NaNs canonicalizes payloads. In `hypot` an infinity takes precedence over a quiet NaN. Signaling NaNs raise `INVALID` in status-returning operations. A zero times infinity product in `mul_add` is invalid even with a quiet NaN addend.
 - Compare using the numeric functions. Bitwise equality distinguishes the two zeros and the different decimal encodings of equal numbers.

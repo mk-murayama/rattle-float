@@ -1,0 +1,8 @@
+// The crate root uses plain Rattle. Arithmetic needs only core and
+// can be called from code without permission to perform IO.
+mod rattle_float;
+
+pub use self::rattle_float::{decimal, float, radix};
+pub use self::rattle_float::float as binary;
+pub use self::rattle_float::float::{bf16, e4m3fn, e5m2, f16, f32, f64, f80, f128, flags, rounding};
+pub use self::rattle_float::decimal::{d32, d64, d128};

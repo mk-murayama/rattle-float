@@ -1,0 +1,40 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test")
+
+genrule(
+    name = "driver_source",
+    srcs = ["native_io.rt"],
+    outs = ["driver.rt"],
+    cmd = "python3 $(location dispatch.py) > $@ && cat $< >> $@",
+    tools = ["dispatch.py"],
+)
+
+rattle_binary(
+    name = "driver",
+    testonly = True,
+    root = "driver.rt",
+    srcs = ["driver.rt"],
+    deps = [
+        "//:rattle_float",
+        "@rattle//library/std",
+    ],
+)
+
+# Upstream Rattle reads .rs files in its Rust dialect. Cargo and Rattle
+# therefore exercise the same public API examples.
+rattle_library(
+    name = "api",
+    srcs = ["api.rs"],
+    testonly = True,
+    root = "api.rs",
+    deps = [
+        "//:rattle_float",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "api_test",
+    size = "small",
+    testonly = True,
+    crate = ":api",
+)

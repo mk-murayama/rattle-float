@@ -6,3 +6,5 @@ target/
 *-keypair.json
 /test-native
 /Rattle-Float.html
+/bazel-*
+/MODULE.bazel.lock

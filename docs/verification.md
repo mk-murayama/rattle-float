@@ -4,15 +4,19 @@
 
 ## 検証の読み方
 
-`./verify.sh` は配布ファイルの再生成、ホスト側の比較、Rattle のビルド、LiteSVM での検証を行います。`--exhaustive` では、8・16ビットの全符号化と FP8 の全入力ペアを VM で検証し、ホスト側で FP8 の全入力組と全丸めモードの積和演算を調べます。`--rust-sbf` を付けると、別途 Solana Rust でビルドしたプログラムも VM で実行します。
+`./verify.sh` は配布ファイルの再生成、ホスト側の比較、Solana 版 Rattle のビルド、LiteSVM での検証を行います。`--exhaustive` では、8・16ビットの全符号化と FP8 の全入力ペアを VM で検証し、ホスト側で FP8 の全入力組と全丸めモードの積和演算を調べます。`--rust-sbf` を付けると、別途 Solana Rust でビルドしたプログラムも VM で実行します。
 
-拡張検証の結果は、Rattle のテスト用プログラムが **4,668,004 件**、Solana Rust のテスト用プログラムが **657,242 件** です。GCC、Berkeley SoftFloat、MPFR を使った大規模な比較はホスト側で別に実行しています。16ビットの四則演算の総当たりは下記の `--pairs` で再現できます。より広い形式の検証には境界値とサンプルを使っています。
+本家 Rattle と Solana 版 Rattle で、**4,674,054 件すべての結果と状態が一致**しました。内訳は二進演算・変換 2,477,407 件、十進演算・変換 1,446,987 件、二進と十進の相互変換など 743,610 件、Python も含めた全110方向の追加照合 6,050 件です。別途、Solana Rust 版も **657,242 件**のチェックに合格しました。
+
+GCC、Berkeley SoftFloat、MPFR を使った大規模な比較はホスト側で別に実行しています。16ビットの四則演算の総当たりは下記の `--pairs` で再現できます。より広い形式の検証には境界値とサンプルを使っています。
 
 二進と十進の間は48方向をテストしています。GCC 14.2.0 と比較した24方向・6億件のうち、`d128` への変換で2,382件の差がありました。すべて十進34桁に正確に収まる整数で、ゼロ方向に近づく丸めが指定されたときに GCC の係数が1小さくなる例です。元のビット列から整数演算だけで値と指数を復元すると全件で Rattle Float と一致しました。[再現用のプログラム](../tests/check_casts.py)も同梱しています。
 
 CU 表は、入力の読み取りやログ出力も含む命令全体の実測最大値です。実際の最大消費量は入力、コンパイラ、呼び出し元で変わります。残高の処理や本番導入の前には、対象のプログラムで別途検証してください。
 
 追加テストの `./tests/mpfr.sh 5000000` では二進8形式の積和・距離・平方根・余りを照合します。`python3 tests/kit.py ../rattle-kit` では、Rattle Wire の命令データを LiteSVM に渡し、軌道の記録と照合します。いずれも任意のテストです。
+
+本家の Rattle も含めるには、[コンパイラを準備](Rattle.md#setup)して `RATTLE_HOME=../rattle/rattle ./verify.sh --native` を実行します。両方で同一の [rattle_float.rt](../rattle_float.rt) をビルドし、同じ命令データに対して返る結果と状態を照合します。[変換の比較](../tests/verify_targets.py)では、11形式の全110方向について5つの丸めモードと11種類の入力を使い、Python クライアントの結果も照合します。本家だけで API を検証する場合は `bazel test //tests:api_test` を使えます。
 
 ## Reproduce
 
@@ -22,7 +26,9 @@ The reference run used x86-64 Linux, stable Rust, Python 3.12, Node 24, [rattlec
 | --- | --- |
 | `cargo test --locked --offline` | Dependency-free Rust API and documentation examples |
 | `./verify.sh --quick` | Regeneration, Rust, native floating-point comparisons and Python/Node clients |
-| `./verify.sh` | Quick checks plus Rattle formatting, strict builds, VM checks, byte comparisons of the IDL and traces |
+| `./verify.sh` | Quick checks plus Solana Rattle formatting, strict builds, VM checks, byte comparisons of the IDL and traces |
+| `bazel test //tests:api_test` | Upstream Rattle API tests without the Solana SDK |
+| `./verify.sh --native` | Adds upstream Rattle builds, API tests and byte-for-byte replay of the arithmetic test instructions |
 | `./verify.sh --exhaustive` | Small-format scans, cross-radix exponent sweeps and larger VM samples |
 | `./verify.sh --rust-sbf` | Adds an independent Solana Rust build and VM run |
 | `./verify.sh --exhaustive --rust-sbf` | Combines both extended suites |
@@ -35,6 +41,28 @@ cargo install --locked --version 4.6.0 cargo-build-sbf --bin cargo-build-sbf
 ```
 
 No test sends a transaction to a cluster. The IDL identifies the [demo](../demo.rt), while the uniform test instruction format in [vm_driver.py](../tests/vm_driver.py) is private to the tests.
+
+## Upstream Rattle and Solana
+
+Use [these setup instructions](Rattle.md#setup) and set `RATTLE_HOME` to the inner `rattle/` folder. The native targets use [Anthropic Rattle](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle) and Bazel 9.3.1. The Solana targets use the independent `rattlec` toolchain. The native library and the Solana module are both built from [rattle_float.rt](../rattle_float.rt). The generator also emits the separate files for existing applications.
+
+```sh
+bazel test --override_module=rattle="$RATTLE_HOME" //tests:api_test
+./verify.sh --native
+./verify.sh --native --exhaustive --rust-sbf
+```
+
+On the verification machine, upstream's source bootstrap produced byte-identical stages 4 and 5. The resulting compiler's SHA-256 was `f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0`. Use this checksum to identify the local build.
+
+Bazel built the library, both examples and the [native runner](../tests/native_io.rt) with the default proof checks. All five cases in [tests/api.rs](../tests/api.rs) passed with the native Rattle test harness and with Cargo. The two-file example returned zero on both targets.
+
+The native runner and the LiteSVM program use the same [operation table](../tests/dispatch.py). Each 51-byte request contains a format tag, an operation tag, three little-endian 128-bit operands and a rounding mode. The [test driver](../tests/vm_driver.py) checks the VM against independent references and sends the identical requests in batches to the native program. It compares every bit of the result and the full 64-bit status, which also carries exponents and the sentinel for a missing integer result. Partial batches, missing responses and extra bytes are checked. The orbit and demo checks run separately on LiteSVM.
+
+[The conversion comparison](../tests/verify_targets.py) adds 6,050 checks covering all 110 directions, all five rounding modes and 11 inputs per mode. It also checks the Python client. Each input is rounded to its source format first, so a signed zero, infinity or NaN is tested according to what the source format can represent.
+
+In the full run, **4,674,054 result and status pairs matched** between upstream Rattle on Linux and Solana Rattle in LiteSVM. This is the sum of the first four rows below (4,668,004 calls) and the additional 6,050 conversions. Some inputs appear in multiple suites. The separate Solana Rust program passed 657,242 checks in LiteSVM.
+
+The two compilers share the arithmetic source. Agreement between them is a check on portability. Independent rational, decimal and other numerical references check the arithmetic. Rattle's default safety checks do not establish correct rounding or full IEEE 754 conformance.
 
 ## What was checked
 
@@ -53,7 +81,7 @@ No test sends a transaction to a cluster. The IDL identifies the [demo](../demo.
 | Python and JavaScript | Decimal input, output, flags, Rattle literals and byte order | 26,862 vectors |
 | Python and JavaScript | Every directed conversion between distinct formats, all five modes | 9,750 conversions |
 
-The Rattle program used for the first four rows contained all 11 formats and compiled to 56,143 instructions. [verify_formats.py](../tests/verify_formats.py) used `--samples 1024 --exhaustive` and [verify_decimal.py](../tests/verify_decimal.py) used `--samples 4096`. [verify_radix.py](../tests/verify_radix.py) used `--samples 1024 --exhaustive`. The [Cargo SBF harness](../tests/rust_sbf.py) used `--samples 1024`. It also checked that flipping a bit in the expected result caused a failure in each format.
+The Solana Rattle program used for the first four rows contained all 11 formats and compiled to 56,143 instructions. [verify_formats.py](../tests/verify_formats.py) used `--samples 1024 --exhaustive` and [verify_decimal.py](../tests/verify_decimal.py) used `--samples 4096`. [verify_radix.py](../tests/verify_radix.py) used `--samples 1024 --exhaustive`. The [Cargo SBF harness](../tests/rust_sbf.py) used `--samples 1024`. It also checked that flipping a bit in the expected result caused a failure in each format.
 
 The VM scan covers every 8- and 16-bit encoding for classification, neighbors, a binary32 round trip, square root and integral rounding. The last two use a mode selected per encoding. All ordered FP8 pairs are checked under nearest-even for addition, subtraction, multiplication, division, hypotenuse and both residue rules. Wider operands use a mix of deterministic boundaries, cancellation, halfway cases and seeded samples. Counts from different suites overlap.
 
@@ -127,6 +155,8 @@ For example, binary32 `0x799933a6` is exactly 9943362176507402877960347206025216
 
 ## Observed compute units
 
+The dispatcher figures use the individual modules, as in `./verify.sh --exhaustive`. The portable module used with `--native` changes the compiled dispatch layout and can change CU consumption for the same arithmetic. The demo uses its own program in both runs.
+
 The first table comes from the demo's single-operation instructions. Peaks include instruction dispatch, account handling and logging.
 
 | Format | Add | Subtract | Multiply | Divide | Square root |
@@ -186,6 +216,7 @@ To change the arithmetic, edit the kernels in [src/](../src/) and the wrapper ge
 
 ```sh
 python3 tools/generate.py
+rattlec build portable.rt --strict -o portable.so
 rattlec build example.rt --strict -o example.so
 rattlec build precision.rt --strict -o precision.so
 rattlec build demo.rt --strict -o demo.so --idl demo.json

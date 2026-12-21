@@ -8,8 +8,9 @@ from random import Random
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from dispatch import INTS, MASK, NONE
 from reference import classify, compare, finite, quotient, reference
-from vm_driver import INTS, MASK, NONE, Driver, build
+from vm_driver import Driver, build
 
 from rattle_float import FORMATS, log2_floor, power2
 
@@ -295,17 +296,21 @@ def main():
         action="store_true",
         help="also scan every 8/16-bit encoding and FP8 operand pair",
     )
+    parser.add_argument(
+        "--native", type=Path, help="also replay each call on a native Rattle driver"
+    )
     args = parser.parse_args()
     if not __debug__:
         raise RuntimeError("Run without -O to enable assertions")
     with tempfile.TemporaryDirectory() as work:
-        vm = Driver(args.program or build(work))
+        vm = Driver(args.program or build(work), args.native)
         for fmt in args.formats:
             exercise(vm, FORMATS[fmt], args.samples, Random(917))
         if args.exhaustive:
             for fmt in args.formats:
                 all_small(vm, FORMATS[fmt])
                 all_fp8_pairs(vm, FORMATS[fmt])
+    vm.finish()
     print(f"{sum(vm.count.values()):,} checks passed across {len(vm.count)} formats")
     ops = ("add", "mul", "div", "sqrt", "hypot", "mul_add", "remainder")
     print("Peak observed CU in the test dispatcher", *ops)

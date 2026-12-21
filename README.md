@@ -1,8 +1,8 @@
 # Rattle Float
 
-**Integer-only floating point for [Rattle](https://github.com/RattleSolana/rattlec) and Solana Rust.** Choose from eight binary and three decimal formats. Convert directly in all 110 directions. The arithmetic uses no heap, floating-point instructions, system calls or external dependencies.
+**Integer-only floating point for [upstream Rattle](https://github.com/anthropics/rattle), [Rattle on Solana](https://github.com/RattleSolana/rattlec) and Rust.** Choose from eight binary and three decimal formats. Convert directly in all 110 directions. The arithmetic uses no heap, floating-point instructions, system calls or external dependencies.
 
-[日本語](README.ja.md) · [Download ZIP](https://github.com/mk-murayama/rattle-float/archive/refs/heads/main.zip) · [API](docs/API.md) · [Verification](docs/verification.md) · [MIT](LICENSE)
+[日本語](README.ja.md) · [Download ZIP](https://github.com/mk-murayama/rattle-float/archive/refs/heads/main.zip) · [Rattle setup](docs/Rattle.md#english) · [API](docs/API.md) · [Verification](docs/verification.md) · [MIT](LICENSE)
 
 ## Choose a format
 
@@ -28,7 +28,43 @@ Each format represents every integer from −radixᵖ through +radixᵖ, where p
 
 ## Start with Rattle
 
-Copy [float.rt](float.rt) for binary, [decimal.rt](decimal.rt) for decimal, or both next to your program. Rattle 0.4.0 stores the encodings in ordinary integers. Use `f64::add(a, b)` for a floating-point sum. The expression `a + b` adds the raw integer words.
+[Download `rattle_float.rt`](https://raw.githubusercontent.com/mk-murayama/rattle-float/main/rattle_float.rt) and place it next to your program. The [two-file example](portable.rt) uses the same sources on native Rattle and Solana. It checks that decimal `0.1 + 0.2` is exactly `0.3` and that converting the sum to binary64 sets `INEXACT`.
+
+```rust
+mod rattle_float;
+use rattle_float::decimal::d64;
+use rattle_float::float::{f64, flags, rounding};
+use rattle_float::radix;
+```
+
+| Target | From the repository root | Entry point |
+| --- | --- | --- |
+| [Upstream Rattle](https://github.com/anthropics/rattle) on x86-64 Linux | `bazel run //:portable` | `main` |
+| [Rattle for Solana](https://github.com/RattleSolana/rattlec) 0.4.0 | `rattlec build portable.rt --strict -o portable.so` | `entrypoint` |
+
+Native builds expect the [upstream compiler](docs/Rattle.md#setup) in `../rattle/rattle/build/rattle`. For another location, use `bazel run --override_module=rattle="$RATTLE_HOME" //:portable`. Success returns zero. The Solana command builds the program. Run `./verify.sh` to execute it in LiteSVM.
+
+### Native Rattle package
+
+Use the [Bazel dependency](docs/Rattle.md#dependency) `@rattle_float//:rattle_float` to import formats directly. The [native example](examples/native/src/main.rt) runs with `bazel run //examples/native`. The library depends only on `core`.
+
+```rust
+use rattle_float::{d64, f64 as binary64, flags, radix, rounding};
+
+fn price() -> u64 {
+    let amount = d64::from_parts(false, 3, -1);
+    let (bits, status) = radix::d64_to_f64_round(amount, rounding::NEAREST_EVEN);
+    assert_eq!(status, flags::INEXACT);
+    assert_eq!(bits, binary64::from_ratio(3, 10));
+    bits
+}
+```
+
+The built-in `f64` can read the result with `f64::from_bits(price())`. The library functions take unsigned storage words on both targets. Use `binary64::add(a, b)` for a floating-point sum. The operator `a + b` adds the integer words.
+
+### Individual modules on Solana
+
+Copy [float.rt](float.rt) for binary, [decimal.rt](decimal.rt) for decimal, or both next to your program. This example uses the same functions with Solana logging.
 
 ```rust
 #![dialect(Rust)]
@@ -130,12 +166,15 @@ console.log(rf.decode(rf.fromWire(bytes, "f128"), "f128"));
 # Host tests with Rust, Python 3.12 and Node 22+
 ./verify.sh --quick
 
-# Rattle and LiteSVM
+# Solana rattlec and LiteSVM
 cargo install --locked --git https://github.com/RattleSolana/rattlec --rev eee9c6df9c64ac21383cff5d95dbcc9b195991e5 rattlec
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
 ./verify.sh
+
+# Also run the same requests through upstream Rattle
+RATTLE_HOME=../rattle/rattle ./verify.sh --native
 ```
 
 See [verification and benchmarks](docs/verification.md) for the optional Cargo SBF build, exhaustive checks, browser tests and comparisons against Berkeley SoftFloat, MPFR and GCC. The [Rattle Kit check](docs/verification.md#rattle-kit) also tests IDL compatibility and replays the demo using Rattle Wire. Edit the kernels in [src/](src/) and run `python3 tools/generate.py` to regenerate the distributable modules.

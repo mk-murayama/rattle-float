@@ -2,7 +2,11 @@
 
 [English](API.md) · [形式一覧](../README.ja.md) · [検証と測定](verification.md)
 
-Rattle では二進形式に `mod float;`、十進形式に `mod decimal;` を使い、`use float::{f64, rounding, flags};` のように必要なものを読み込みます。Rust ではクレート直下から同じ名前で使えます。以下では、形式ごとに決まる符号なし整数の格納型を `T` と書きます。演算間で丸めモードや例外の状態を共有しません。
+[本家 Rattle のパッケージ](Rattle.md#dependency)と Rust クレートでは `use rattle_float::{d64, f64, flags, rounding};` のように各形式をクレート直下から読み込みます。組み込みの `f64` 型を併用する場合は、ライブラリのモジュールに `f64 as binary64` のように別名を付けます。
+
+[1ファイル版](Rattle.md#portable)では `mod rattle_float;` を宣言し、`use rattle_float::float::{f64, flags, rounding};` や `use rattle_float::decimal::d64;` を使います。Solana で分割ファイルを使う場合は `mod float;`、`mod decimal;` を引き続き利用できます。
+
+以下では、形式ごとに決まる符号なし整数の格納型を `T` と書きます。演算間で丸めモードや例外の状態を共有しません。
 
 ## 全形式に共通の関数
 
@@ -56,7 +60,7 @@ Rattle では二進形式に `mod float;`、十進形式に `mod decimal;` を�
 - `from_i8` から `from_i128`、`from_u8` から `from_u128` は、それぞれ 8・16・32・64・128 ビットの整数に対応します。`to_i8` から `to_u128` はゼロ方向に切り捨てて `Option<整数型>` を返します。非有限値や切り捨て後の範囲外は `None` です。符号なし整数への変換では、−0 以外の負の入力も拒否します。
 - `from_ratio(n: i64, d: i64)`、`from_ratio_u64`、`from_ratio_i128`、`from_ratio_u128` は、正確な分数を1回だけ丸めます。たとえば `f64::from_ratio(1, 10)` で 0.1 に最も近い倍精度の値を作れます。
 - 同じ基数の変換は `f128::from_f16(x)`、`bf16::from_f80(x)`、`d32::from_d128(x)` のように**変換先**を先に書きます。二進56方向と十進6方向があります。
-- 二進と十進をまたぐ48方向には [radix.rt](../radix.rt) を使います。Rattle では `mod float; mod decimal; mod radix;`、Rust では `use rattle_float::radix;` を宣言します。関数名は `radix::d64_to_f128(x)`、`radix::f128_to_d32_round(x, rounding::DOWN)` のように変換元から書きます。変換先の精度で1回だけ丸めます。二進から十進へ正確に変換できる整数は指数 0 を優先し、小数は不要な小数末尾のゼロを除きます。丸めが必要なときは利用可能な桁数を使います。
+- 二進と十進をまたぐ48方向には `use rattle_float::radix;` を使います。分割ファイルの場合は [radix.rt](../radix.rt) を追加し、`mod float; mod decimal; mod radix;` を宣言します。関数名は `radix::d64_to_f128(x)`、`radix::f128_to_d32_round(x, rounding::DOWN)` のように変換元から書きます。変換先の精度で1回だけ丸めます。二進から十進へ正確に変換できる整数は指数 0 を優先し、小数は不要な小数末尾のゼロを除きます。丸めが必要なときは利用可能な桁数を使います。
 - [組み合わせ例](../precision.rt)の 1.000000059604644775390625000000001 を `d128` から `f32` に直接変換すると `0x3f800001` です。先に `f64` に変換するとちょうど中間値になるため、`f32` の最近接・偶数丸めでは `0x3f800000` になります。
 - 符号だけを変える関数は他のビットを保持します。算術演算の NaN は規定の値に統一します。`hypot` では静かな NaN より無限大が優先されます。シグナリング NaN の演算では `INVALID` が立ちます。`mul_add` の積が 0 × 無限大のときは、加数が静かな NaN でも無効です。
 - 数値の比較には `eq` などを使ってください。符号付きゼロや末尾のゼロの桁数が異なる十進数は、値が等しくてもビット列が異なります。

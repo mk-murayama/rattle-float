@@ -10,6 +10,7 @@ from collections import defaultdict
 from pathlib import Path
 from shutil import copyfile
 
+from dispatch import ALL_TYPES, DECIMALS, MASK, OPS, TYPES, solana_source
 from solders.instruction import AccountMeta, Instruction
 from solders.keypair import Keypair
 from solders.litesvm import LiteSVM
@@ -18,204 +19,21 @@ from solders.transaction import Transaction
 from solders.transaction_metadata import FailedTransactionMetadata
 
 ROOT = Path(__file__).resolve().parents[1]
-TYPES = {
-    "f16": "u16",
-    "bf16": "u16",
-    "f32": "u32",
-    "f64": "u64",
-    "f80": "u128",
-    "f128": "u128",
-    "e4m3fn": "u8",
-    "e5m2": "u8",
-}
-DECIMALS = {"d32": "u32", "d64": "u64", "d128": "u128"}
-ALL_TYPES = TYPES | DECIMALS
-BINARY_ONLY = {"frexp", "scalbn"} | {"from_" + n for n in TYPES}
-DECIMAL_ONLY = [
-    "frexp10",
-    "scaleb",
-    "quantize",
-    "from_parts",
-    "normalize",
-    "canonicalize",
-    "coefficient",
-    "exponent",
-] + ["from_" + n for n in DECIMALS]
-INTS = [f"{prefix}{n}" for n in (8, 16, 32, 64, 128) for prefix in ("i", "u")]
-OPS = (
-    [
-        "add",
-        "sub",
-        "mul",
-        "div",
-        "sqrt",
-        "mul_add",
-        "round_integral",
-        "scalbn",
-        "rem",
-        "remainder",
-        "from_ratio",
-        "from_ratio_u64",
-        "next_up",
-        "next_down",
-        "min",
-        "max",
-        "copysign",
-        "compare",
-        "classify",
-        "floor",
-        "ceil",
-        "round",
-        "round_ties_even",
-        "trunc",
-        "recip",
-        "hypot",
-        "frexp",
-        "from_ratio_i128",
-        "from_ratio_u128",
-    ]
-    + ["from_" + t for t in TYPES]
-    + ["from_" + t for t in INTS]
-    + ["to_" + t for t in INTS]
-    + DECIMAL_ONLY
-    + ["is_signaling_nan"]
-)
-NONE = 256
-MASK = (1 << 128) - 1
 
 
-def source(names):
-    modules = []
-    if set(names) & TYPES.keys():
-        modules.append("mod float;")
-    if set(names) & DECIMALS.keys():
-        modules.append("mod decimal;")
-    bridge = len(modules) == 2
-    if bridge:
-        modules.append("mod radix;")
-    lines = [
-        "#![dialect(Rust)]\n"
-        + "\n".join(modules)
-        + """
-
-#[accounts]
-struct Read {
-    #[signer]
-    viewer: Account,
-}
-
-fn log_result(v: u128, status: u64) -> u64 {
-    sol::log_u64(v as u64, (v >> 64) as u64, status, 0, 0);
-    0
-}
-"""
-    ]
-    for ty in sorted(set(TYPES.values())):
-        lines.append(f"""fn result_{ty}(r: ({ty}, u8)) -> u64 {{
-    log_result(r.0 as u128, r.1 as u64)
-}}
-""")
-    for ty in INTS:
-        lines.append(f"""fn opt_{ty}(r: Option<{ty}>) -> u64 {{
-    if let Some(n) = r {{ return log_result(n as u128, 0); }}
-    log_result(0, {NONE})
-}}
-""")
-    for fmt in names:
-        ty = ALL_TYPES[fmt]
-        module = "decimal" if fmt in DECIMALS else "float"
-        skip = BINARY_ONLY if fmt in DECIMALS else DECIMAL_ONLY
-        tag = list(ALL_TYPES).index(fmt)
-        lines.append(f"""#[instruction({tag})]
-fn check_{fmt}(r: &Read, op: u8, x: u128, y: u128, z: u128, mode: u8) -> u64 {{
-    let a = x as {ty};
-    let b = y as {ty};
-    let c = z as {ty};
-    match op {{""")
-        for op, method in enumerate(OPS):
-            if method in skip and method != "from_parts":
-                if method.startswith("from_") and bridge:
-                    src = method[5:]
-                    n = ALL_TYPES[src]
-                    expr = f"radix::{src}_to_{fmt}_round(x as {n}, mode)"
-                    lines.append(f"        {op} => result_{ty}({expr}),")
-                continue
-            api = f"{module}::{fmt}::{method}"
-            if method in ("add", "sub", "mul", "div", "hypot"):
-                expr = f"{api}_round(a, b, mode)"
-            elif method == "sqrt":
-                expr = f"{api}_round(a, mode)"
-            elif method == "mul_add":
-                expr = f"{api}_round(a, b, c, mode)"
-            elif method == "round_integral":
-                expr = f"{api}(a, mode)"
-            elif method in ("scalbn", "scaleb", "quantize"):
-                expr = f"{api}_round(a, y as i32, mode)"
-            elif method in ("rem", "remainder"):
-                expr = f"{api}_status(a, b)"
-            elif method in ("frexp", "frexp10"):
-                lines.append(
-                    f"        {op} => {{ let (v, e) = {api}(a); log_result(v as u128, e as u64) }} ,"
-                )
-                continue
-            elif method == "from_parts":
-                expr = f"{api}_round(z != 0, x, y as i32, mode)"
-            elif method in ("coefficient", "exponent"):
-                output = "u128" if method == "coefficient" else "i32"
-                lines.append(f"        {op} => opt_{output}({api}(a)),")
-                continue
-            elif method.startswith("from_ratio"):
-                n = "i64" if method == "from_ratio" else method[11:]
-                expr = f"{api}_round(x as {n}, y as {n}, mode)"
-            elif method.startswith("from_"):
-                src = method[5:]
-                if src == fmt:
-                    continue
-                n = ALL_TYPES.get(src, src)
-                expr = f"{api}_round(x as {n}, mode)"
-            elif method.startswith("to_"):
-                lines.append(f"        {op} => opt_{method[3:]}({api}(a)),")
-                continue
-            elif method in ("compare", "classify"):
-                funcs = (
-                    ("eq", "lt", "le")
-                    if method == "compare"
-                    else (
-                        "is_zero",
-                        "is_subnormal",
-                        "is_normal",
-                        "is_infinite",
-                        "is_nan",
-                        "is_finite",
-                        "is_sign_negative",
-                    )
-                )
-                args = "a, b" if method == "compare" else "a"
-                bits = " | ".join(
-                    f"(({module}::{fmt}::{name}({args}) as u64) << {i})"
-                    for i, name in enumerate(funcs)
-                )
-                lines.append(f"        {op} => log_result(({bits}) as u128, 0),")
-                continue
-            else:
-                args = "a, b" if method in ("min", "max", "copysign") else "a"
-                lines.append(f"        {op} => log_result({api}({args}) as u128, 0),")
-                continue
-            lines.append(f"        {op} => result_{ty}({expr}),")
-        lines.append("        _ => 6001,\n    }\n}\n")
-    return "\n".join(lines)
-
-
-def build(directory, names=TYPES):
+def build(directory, names=TYPES, bundle=None):
     work = Path(directory).resolve()
     work.mkdir(exist_ok=True, parents=True)
-    if set(names) & TYPES.keys():
-        copyfile(ROOT / "float.rt", work / "float.rt")
-    if set(names) & DECIMALS.keys():
-        copyfile(ROOT / "decimal.rt", work / "decimal.rt")
-    if set(names) & TYPES.keys() and set(names) & DECIMALS.keys():
-        copyfile(ROOT / "radix.rt", work / "radix.rt")
-    (work / "driver.rt").write_text(source(names))
+    if bundle:
+        copyfile(bundle, work / "rattle_float.rt")
+    else:
+        if set(names) & TYPES.keys():
+            copyfile(ROOT / "float.rt", work / "float.rt")
+        if set(names) & DECIMALS.keys():
+            copyfile(ROOT / "decimal.rt", work / "decimal.rt")
+        if set(names) & TYPES.keys() and set(names) & DECIMALS.keys():
+            copyfile(ROOT / "radix.rt", work / "radix.rt")
+    (work / "driver.rt").write_text(solana_source(names, bundled=bool(bundle)))
     subprocess.run(
         ["rattlec", "build", "driver.rt", "--strict", "-o", "driver.so"],
         cwd=work,
@@ -225,7 +43,7 @@ def build(directory, names=TYPES):
 
 
 class Driver:
-    def __init__(self, program):
+    def __init__(self, program, native=None):
         self.vm = LiteSVM().with_transaction_history(0)
         self.program = Pubkey.new_unique()
         self.payer = Keypair()
@@ -234,23 +52,65 @@ class Driver:
         self.vm.airdrop(self.payer.pubkey(), 10**11)
         self.count = defaultdict(int)
         self.peak = defaultdict(int)
+        self.native = native
+        self.batch = []
+        self.matched = 0
 
     def call(self, fmt, method, x, y=0, z=0, mode=0):
         data = bytes([list(ALL_TYPES).index(fmt), OPS.index(method)])
         data += b"".join((n & MASK).to_bytes(16, "little") for n in (x, y, z))
-        ix = Instruction(self.program, data + bytes([mode]), [self.viewer])
+        data += bytes([mode])
+        ix = Instruction(self.program, data, [self.viewer])
         tx = Transaction.new_signed_with_payer(
             [ix], self.payer.pubkey(), [self.payer], self.vm.latest_blockhash()
         )
         result = self.vm.send_transaction(tx)
-        if isinstance(result, FailedTransactionMetadata):
-            raise AssertionError((fmt, method, hex(x), hex(y), hex(z), mode, result))
+        match result:
+            case FailedTransactionMetadata():
+                call = f"{fmt}::{method}({x:#x}, {y:#x}, {z:#x}) mode={mode}"
+                raise AssertionError(f"LiteSVM rejected {call}\n{result}")
         self.count[fmt] += 1
         self.peak[fmt, method] = max(self.peak[fmt, method], result.compute_units_consumed())
         prefix = "Program log: "
         (log,) = [s[len(prefix) :] for s in result.logs() if s.startswith(prefix)]
         lo, hi, status, _, _ = (int(n, 16) for n in log.split(", "))
-        return lo | (hi << 64), status
+        bits = lo | (hi << 64)
+        if self.native:
+            self.batch.append((data, bits, status))
+            if len(self.batch) == 8192:
+                self._compare()
+        return bits, status
+
+    def _compare(self):
+        # Bounded batches avoid a subprocess or a pipe round-trip per instruction.
+        request = b"".join(data for data, _, _ in self.batch)
+        result = subprocess.run(
+            [self.native], input=request, stdout=subprocess.PIPE, check=True
+        ).stdout
+        if len(result) != 24 * len(self.batch):
+            raise AssertionError(
+                f"native driver returned {len(result)} bytes for {len(self.batch)} calls"
+            )
+        for i, (data, want, flags) in enumerate(self.batch):
+            row = result[i * 24 : i * 24 + 24]
+            got = int.from_bytes(row[:16], "little")
+            status = int.from_bytes(row[16:], "little")
+            if (got, status) != (want, flags):
+                fmt, op = list(ALL_TYPES)[data[0]], OPS[data[1]]
+                raise AssertionError(
+                    f"{fmt}::{op} request={data.hex()} "
+                    f"native=({got:#x}, {status}) LiteSVM=({want:#x}, {flags})"
+                )
+        self.matched += len(self.batch)
+        self.batch.clear()
+
+    def finish(self):
+        if self.native:
+            if self.batch:
+                self._compare()
+            if self.matched != sum(self.count.values()) or not self.matched:
+                raise AssertionError("incomplete native replay")
+            print(f"Native and LiteSVM matched on {self.matched:,} result and status pairs.")
 
 
 if __name__ == "__main__":
@@ -261,5 +121,6 @@ if __name__ == "__main__":
     parser.add_argument(
         "--all", action="store_true", help="include both binary and decimal formats"
     )
+    parser.add_argument("--bundle", type=Path, help="use one portable module for all formats")
     args = parser.parse_args()
-    build(args.directory, ALL_TYPES if args.all else TYPES)
+    build(args.directory, ALL_TYPES if args.all or args.bundle else TYPES, args.bundle)

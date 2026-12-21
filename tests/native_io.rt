@@ -1,0 +1,20 @@
+
+// The request is exactly the instruction's 51 bytes. Return the logged
+// 128-bit value and the entire status word in little-endian order.
+use std::io::{self, Read, Write};
+
+fn main() {
+    let mut input = io::stdin().lock();
+    let mut output = io::stdout().lock();
+    let mut data = [0u8; 51];
+    while input.read(&mut data[..1]).unwrap() != 0 {
+        input.read_exact(&mut data[1..]).unwrap();
+        let x = u128::from_le_bytes(data[2..18].try_into().unwrap());
+        let y = u128::from_le_bytes(data[18..34].try_into().unwrap());
+        let z = u128::from_le_bytes(data[34..50].try_into().unwrap());
+        let (bits, status) = dispatch(data[0], data[1], x, y, z, data[50]);
+        output.write_all(&bits.to_le_bytes()).unwrap();
+        output.write_all(&status.to_le_bytes()).unwrap();
+    }
+    output.flush().unwrap();
+}

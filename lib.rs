@@ -1,6 +1,6 @@
 //! Integer-only floating-point arithmetic on raw interchange words.
 //!
-//! The Rust entry point re-exports the same sources that Rattle compiles.
+//! The Rust entry point re-exports the same kernels used on both Rattle targets.
 //! Values use integer storage. Call the functions in the desired format's
 //! module for arithmetic. Use the `_round` variants to inspect status flags.
 //!
@@ -38,8 +38,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-// Rattle shares these integer kernels with Rust. Its tuple size is limited
-// and it has no is_multiple_of method. Run rattlec fmt on the .rt files.
+// Solana's rattlec limits tuple size and has no is_multiple_of method.
+// Run rattlec fmt on the shared .rt files.
 /// Binary interchange formats, BF16, x87 extended and FP8.
 #[rustfmt::skip]
 #[allow(clippy::too_many_arguments, clippy::manual_is_multiple_of)]

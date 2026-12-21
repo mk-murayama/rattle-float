@@ -1,8 +1,8 @@
 # Rattle Float
 
-**[Rattle](https://github.com/RattleSolana/rattlec) と Solana Rust で、整数演算だけを使って浮動小数点を扱えます。** 二進8形式と十進3形式に対応し、全110方向で直接変換できます。演算ライブラリはヒープ、浮動小数点命令、システムコール、外部ライブラリを使いません。
+**[本家 Rattle](https://github.com/anthropics/rattle)、[Solana 版 Rattle](https://github.com/RattleSolana/rattlec)、Rust で、整数演算だけを使って浮動小数点を扱えます。** 二進8形式と十進3形式に対応し、全110方向で直接変換できます。演算ライブラリはヒープ、浮動小数点命令、システムコール、外部ライブラリを使いません。
 
-[English](README.md) · [ZIP をダウンロード](https://github.com/mk-murayama/rattle-float/archive/refs/heads/main.zip) · [API リファレンス](docs/API.ja.md) · [検証方法と実測値](docs/verification.md) · [MIT](LICENSE)
+[English](README.md) · [ZIP をダウンロード](https://github.com/mk-murayama/rattle-float/archive/refs/heads/main.zip) · [Rattle 導入手順](docs/Rattle.md#日本語) · [API リファレンス](docs/API.ja.md) · [検証方法と実測値](docs/verification.md) · [MIT](LICENSE)
 
 ## どの精度を使うか
 
@@ -28,7 +28,43 @@
 
 ## Rattle から使う
 
-二進なら [float.rt](float.rt)、十進なら [decimal.rt](decimal.rt) を自分のプログラムと同じディレクトリにコピーします。両方を同時に使うこともできます。Rattle 0.4.0 では、格納型は整数です。浮動小数点の加算は `f64::add(a, b)` と書きます。通常の `a + b` は生の整数ビット列を加算します。
+[`rattle_float.rt` をダウンロード](https://raw.githubusercontent.com/mk-murayama/rattle-float/main/rattle_float.rt)して、プログラムの隣に置きます。[サンプルの `portable.rt`](portable.rt) と合わせた2ファイルを、本家と Solana の両方でそのまま使えます。十進の `0.1 + 0.2` が正確に `0.3` になり、その値を二進の倍精度に変換すると `INEXACT` が立つことを確認できます。
+
+```rust
+mod rattle_float;
+use rattle_float::decimal::d64;
+use rattle_float::float::{f64, flags, rounding};
+use rattle_float::radix;
+```
+
+| 実行環境 | リポジトリのルートで実行するコマンド | 開始関数 |
+| --- | --- | --- |
+| [本家 Rattle](https://github.com/anthropics/rattle) の x86-64 Linux 版 | `bazel run //:portable` | `main` |
+| [Solana 版 Rattle](https://github.com/RattleSolana/rattlec) 0.4.0 | `rattlec build portable.rt --strict -o portable.so` | `entrypoint` |
+
+本家では[コンパイラの準備](docs/Rattle.md#setup)が必要です。既定の場所は `../rattle/rattle/build/rattle` です。別の場所に置いた場合は `bazel run --override_module=rattle="$RATTLE_HOME" //:portable` を使います。成功すると 0 を返します。Solana のコマンドはビルドまで行い、`./verify.sh` で LiteSVM 上の実行結果を確認できます。
+
+### 本家 Rattle のパッケージとして使う
+
+[Bazel の依存先に `@rattle_float//:rattle_float` を追加](docs/Rattle.md#dependency)すると、各形式をクレート直下から読み込めます。[本家専用の例](examples/native/src/main.rt)は `bazel run //examples/native` で実行できます。演算ライブラリの依存先は本家の `core` だけです。
+
+```rust
+use rattle_float::{d64, f64 as binary64, flags, radix, rounding};
+
+fn price() -> u64 {
+    let amount = d64::from_parts(false, 3, -1);
+    let (bits, status) = radix::d64_to_f64_round(amount, rounding::NEAREST_EVEN);
+    assert_eq!(status, flags::INEXACT);
+    assert_eq!(bits, binary64::from_ratio(3, 10));
+    bits
+}
+```
+
+本家の組み込み型 `f64` には `f64::from_bits(price())` で結果を渡せます。どちらの環境でも、ライブラリが扱う値は符号なし整数に格納したビット列です。浮動小数点の加算は `binary64::add(a, b)` と書きます。通常の `a + b` は生の整数ビット列を加算します。
+
+### Solana で必要なモジュールだけ使う
+
+二進なら [float.rt](float.rt)、十進なら [decimal.rt](decimal.rt) を自分のプログラムと同じディレクトリにコピーします。両方を同時に使うこともできます。次の例は演算結果を Solana のログに出力します。
 
 ```rust
 #![dialect(Rust)]
@@ -132,12 +168,15 @@ console.log(rf.decode(rf.fromWire(bytes, "f128"), "f128"));
 # Rust、Python 3.12、Node 22 以降でホスト側を確認
 ./verify.sh --quick
 
-# Rattle と LiteSVM でも確認
+# Solana の rattlec と LiteSVM で確認
 cargo install --locked --git https://github.com/RattleSolana/rattlec --rev eee9c6df9c64ac21383cff5d95dbcc9b195991e5 rattlec
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
 ./verify.sh
+
+# 本家のコンパイラを用意した場合は、同じ入力でビット列と状態を照合
+RATTLE_HOME=../rattle/rattle ./verify.sh --native
 ```
 
 Solana Rust 版のビルド、総当たり検証、ブラウザテスト、Berkeley SoftFloat・MPFR・GCC との照合手順を[検証資料](docs/verification.md)にまとめています。[Rattle Kit との互換性テスト](docs/verification.md#rattle-kit)では、命令定義の差分と Rattle Wire で送信した軌道計算の結果も確認できます。演算を変更するときは [src/](src/) を編集し、`python3 tools/generate.py` を実行して配布ファイルを更新してください。
