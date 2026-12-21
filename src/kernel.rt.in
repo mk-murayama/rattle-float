@@ -1,0 +1,235 @@
+// f is the number of stored fraction bits. It uniquely identifies a format.
+// A compact value has sign mask S and infinity S - (1 << f).
+// The private callers supply 2 <= f <= 112. Unbiased exponents are in
+// [-16494, 16383] before arithmetic or an i32 adjustment. All wrapping
+// operations below fit their word. They omit redundant sBPF overflow tests.
+use super::{flags, rounding, increment};
+
+@LAYOUT@
+
+fn nan(f: i64) -> @W@ {
+    let (mask, _) = layout(f);
+    mask.wrapping_sub(1@W@ << f.wrapping_sub(1))
+}
+
+fn invalid(f: i64) -> (@W@, u8) { (nan(f), flags::INVALID) }
+
+fn propagate(a: @W@, b: @W@, inf: @W@, f: i64) -> (@W@, u8) {
+    let quiet = 1@W@ << f.wrapping_sub(1);
+    let signaling = (a > inf && a & quiet == 0) || (b > inf && b & quiet == 0);
+    (inf | quiet, if signaling { flags::INVALID } else { 0 })
+}
+
+// The input is nonzero. Shift it until the leading bit reaches target.
+fn normalize(mut m: @W@, mut e: i64, target: @W@) -> (@W@, i64) {
+    while m < target >> 16 {
+        m <<= 16;
+        e = e.wrapping_sub(16);
+    }
+    while m < target >> 4 {
+        m <<= 4;
+        e = e.wrapping_sub(4);
+    }
+    while m < target {
+        m <<= 1;
+        e = e.wrapping_sub(1);
+    }
+    (m, e)
+}
+
+// For finite nonzero magnitudes return (m, e) with value m * 2^(e-f).
+fn unpack(x: @W@, f: i64, bias: i64) -> (@W@, i64) {
+    let hidden = 1@W@ << f;
+    if x < hidden { return normalize(x, 1i64.wrapping_sub(bias), hidden); }
+    ((x & hidden.wrapping_sub(1)) | hidden, ((x >> f) as i64).wrapping_sub(bias))
+}
+
+// Preserve discarded information even for exponent gaps larger than a word.
+fn shift_jam(x: @W@, n: i64) -> @W@ {
+    if n >= @BITS@ { return (x != 0) as @W@; }
+    let high = x >> n;
+    high | ((high << n) != x) as @W@
+}
+
+fn overflow(sign: @W@, f: i64, mode: u8) -> (@W@, u8) {
+    let (mask, _) = layout(f);
+    let limit = if f == 3 { 127@W@ } else { mask.wrapping_sub(1@W@ << f) };
+    let finite = mode == rounding::TO_ZERO
+        || (mode == rounding::DOWN && sign == 0) || (mode == rounding::UP && sign != 0);
+    let magnitude = if finite { limit - 1 } else { limit };
+    (sign | magnitude, flags::OVERFLOW | flags::INEXACT)
+}
+
+// Magnitude = m * 2^(e-f-3). Three low bits carry guard, round and sticky.
+// Normalize once, then round only after any subnormal shift.
+pub fn pack(sign: @W@, mut m: @W@, mut e: i64, f: i64, mode: u8) -> (@W@, u8) {
+    if mode > rounding::NEAREST_AWAY { return invalid(f); }
+    if m == 0 { return (sign, 0); }
+    let (mask, bias) = layout(f);
+    let target = 8@W@ << f;
+    if m >= target << 1 {
+        while m >> 16 >= target {
+            m = (m >> 16) | ((m & 0xffff) != 0) as @W@;
+            e = e.wrapping_add(16);
+        }
+        while m >= target << 1 {
+            m = (m >> 1) | (m & 1);
+            e = e.wrapping_add(1);
+        }
+    } else if m < target {
+        let (normalized, exponent) = normalize(m, e, target);
+        m = normalized;
+        e = exponent;
+    }
+    let min_exp = 1i64.wrapping_sub(bias);
+    let max_exp = bias.wrapping_add((f == 3) as i64);
+    // An interior binade can only carry to the next finite exponent.
+    // At a tie, adding 3 plus the retained low bit rounds to even.
+    if mode == 0 && e >= min_exp && e < max_exp {
+        let high = (e.wrapping_sub(min_exp) as @W@) << f;
+        let rounded = m.wrapping_add(3).wrapping_add((m >> 3) & 1) >> 3;
+        return (sign | high.wrapping_add(rounded), ((m & 7) != 0) as u8);
+    }
+    if e > max_exp { return overflow(sign, f, mode); }
+    let mut tiny = false;
+    if e < min_exp {
+        // Tininess after rounding to full precision with unbounded exponent.
+        let carries = (m >> 3) == (target >> 2) - 1
+            && increment(mode, sign != 0, true, (m & 7) as u8);
+        tiny = e < min_exp - 1 || !carries;
+        m = shift_jam(m, min_exp.wrapping_sub(e));
+        e = min_exp;
+    }
+    let tail = (m & 7) as u8;
+    // The hidden bit adds one to the biased exponent. A rounding carry
+    // automatically crosses binades and the subnormal/normal boundary.
+    let mut bits = ((e.wrapping_sub(min_exp) as @W@) << f) + (m >> 3);
+    if tail == 0 {
+        if f == 3 && bits >= 127 { return overflow(sign, f, mode); }
+        return (sign | bits, 0);
+    }
+    if increment(mode, sign != 0, bits & 1 != 0, tail) { bits += 1; }
+    if bits >= mask.wrapping_sub(1@W@ << f) || (f == 3 && bits >= 127) {
+        return overflow(sign, f, mode);
+    }
+    let status = if tiny { flags::UNDERFLOW | flags::INEXACT } else { flags::INEXACT };
+    (sign | bits, status)
+}
+
+pub fn add(a: @W@, b: @W@, f: i64, mode: u8) -> (@W@, u8) {
+    if mode > rounding::NEAREST_AWAY { return invalid(f); }
+    let (mask, bias) = layout(f);
+    let inf = mask.wrapping_sub(1@W@ << f);
+    let (hi, lo) = if a & !mask >= b & !mask { (a, b) } else { (b, a) };
+    let x = hi & !mask;
+    let y = lo & !mask;
+    let same = (hi ^ lo) & mask == 0;
+    if x > inf { return propagate(x, y, inf, f); }
+    if x == inf {
+        if y == inf && !same { return invalid(f); }
+        return (hi, 0);
+    }
+    if x == y && !same {
+        return (if mode == rounding::DOWN { mask } else { 0 }, 0);
+    }
+    if y == 0 { return (hi, 0); }
+    let (mx, ex) = unpack(x, f, bias);
+    let (my, ey) = unpack(y, f, bias);
+    let left = mx << 3;
+    let right = if ex == ey { my << 3 } else { shift_jam(my << 3, ex.wrapping_sub(ey)) };
+    let m = if same { left.wrapping_add(right) } else { left.wrapping_sub(right) };
+    pack(hi & mask, m, ex, f, mode)
+}
+
+pub fn mul(a: @W@, b: @W@, f: i64, mode: u8) -> (@W@, u8) {
+    if mode > rounding::NEAREST_AWAY { return invalid(f); }
+    let (mask, bias) = layout(f);
+    let inf = mask.wrapping_sub(1@W@ << f);
+    let sign = (a ^ b) & mask;
+    let x = a & !mask;
+    let y = b & !mask;
+    if x > inf || y > inf { return propagate(x, y, inf, f); }
+    if x == inf || y == inf {
+        if x == 0 || y == 0 { return invalid(f); }
+        return (sign | inf, 0);
+    }
+    if x == 0 || y == 0 { return (sign, 0); }
+    let (mx, ex) = unpack(x, f, bias);
+    let (my, ey) = unpack(y, f, bias);
+    pack(sign, product(mx, my, f), ex.wrapping_add(ey), f, mode)
+}
+
+pub fn div(a: @W@, b: @W@, f: i64, mode: u8) -> (@W@, u8) {
+    if mode > rounding::NEAREST_AWAY { return invalid(f); }
+    let (mask, bias) = layout(f);
+    let inf = mask.wrapping_sub(1@W@ << f);
+    let sign = (a ^ b) & mask;
+    let x = a & !mask;
+    let y = b & !mask;
+    if x > inf || y > inf { return propagate(x, y, inf, f); }
+    if x == y && (x == 0 || x == inf) { return invalid(f); }
+    if x == inf { return (sign | inf, 0); }
+    if y == 0 { return (sign | inf, flags::DIV_BY_ZERO); }
+    if x == 0 || y == inf { return (sign, 0); }
+    let (mx, ex) = unpack(x, f, bias);
+    let (my, ey) = unpack(y, f, bias);
+    let extra = (mx < my) as i64;
+    let m = quotient(mx << extra, my, f);
+    pack(sign, m, ex.wrapping_sub(ey).wrapping_sub(extra), f, mode)
+}
+
+pub fn sqrt(x: @W@, f: i64, mode: u8) -> (@W@, u8) {
+    if mode > rounding::NEAREST_AWAY { return invalid(f); }
+    let (mask, bias) = layout(f);
+    let inf = mask.wrapping_sub(1@W@ << f);
+    let mag = x & !mask;
+    if mag > inf { return propagate(mag, 0, inf, f); }
+    if mag == 0 || x == inf { return (x, 0); }
+    if x & mask != 0 { return invalid(f); }
+    let (m, e) = unpack(mag, f, bias);
+    pack(0, root(m, e & 1, f), e >> 1, f, mode)
+}
+
+// Values change width by going through an exact integer significand.
+// Rebase its exponent for the destination before a single rounding.
+pub fn convert(x: @W@, source: i64, dest: i64, mode: u8) -> (@W@, u8) {
+    if mode > rounding::NEAREST_AWAY { return invalid(dest); }
+    let (from_mask, bias) = layout(source);
+    let (to_mask, _) = layout(dest);
+    let mag = x & !from_mask;
+    let sign = if x & from_mask != 0 { to_mask } else { 0 };
+    let inf = from_mask - (1@W@ << source);
+    if mag == 0 { return (sign, 0); }
+    if mag > inf {
+        let (_, status) = propagate(mag, 0, inf, source);
+        return (nan(dest), status);
+    }
+    if mag == inf {
+        if dest == 3 { return invalid(dest); }
+        return (sign | (to_mask - (1@W@ << dest)), 0);
+    }
+    let (m, e) = unpack(mag, source, bias);
+    pack(sign, m, e.wrapping_add(dest).wrapping_add(3).wrapping_sub(source), dest, mode)
+}
+
+// Truncate toward zero. For signed destinations, return the two's
+// complement representation. Negative inputs to unsigned conversions
+// are rejected even when their magnitude is below one. Both zeros pass.
+pub fn integer(x: @W@, f: i64, width: i64, signed: bool) -> Option<@W@> {
+    let (mask, bias) = layout(f);
+    let mag = x & !mask;
+    if mag == 0 { return Some(0); }
+    let negative = x & mask != 0;
+    if negative && !signed { return None; }
+    let e = ((mag >> f) as i64).wrapping_sub(bias);
+    if e < 0 { return Some(0); }
+    if e >= width || mag >= mask - (1@W@ << f) { return None; }
+    let hidden = 1@W@ << f;
+    let m = (mag & hidden.wrapping_sub(1)) | hidden;
+    let n = if e >= f { m << e.wrapping_sub(f) } else { m >> f.wrapping_sub(e) };
+    if signed {
+        let limit = 1@W@ << width.wrapping_sub(1);
+        if n > limit || (n == limit && !negative) { return None; }
+    }
+    if negative { Some(0@W@.wrapping_sub(n)) } else { Some(n) }
+}

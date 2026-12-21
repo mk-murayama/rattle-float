@@ -1,0 +1,37 @@
+fn increment(mode: u8, negative: bool, odd: bool, tail: u8) -> bool {
+    if mode == rounding::NEAREST_EVEN { return tail > 4 || (tail == 4 && odd); }
+    if mode == rounding::NEAREST_AWAY { return tail >= 4; }
+    if mode == rounding::DOWN { return negative && tail != 0; }
+    mode == rounding::UP && !negative && tail != 0
+}
+
+// The internal word has no explicit integer bit. x87 stores one in bit 63.
+// Pseudo-denormals alias the minimum normal exponent. Unsupported encodings
+// enter arithmetic as a signaling NaN so a status-returning call reports them.
+fn decode80(x: u128) -> u128 {
+    let exponent = (x >> 64) & 0x7fff;
+    let integer = (x >> 63) & 1;
+    if x >> 80 != 0 || (exponent != 0 && integer == 0) {
+        return (0x7fffu128 << 63) | 1;
+    }
+    let mut compact = ((x >> 64) << 63) | (x & 0x7fff_ffff_ffff_ffff);
+    if exponent == 0 && integer != 0 { compact |= 1u128 << 63; }
+    compact
+}
+
+fn encode80(x: u128) -> u128 {
+    let integer = (((x >> 63) & 0x7fff) != 0) as u128;
+    ((x >> 63) << 64) | (integer << 63) | (x & 0x7fff_ffff_ffff_ffff)
+}
+
+// E4M3FN uses exponent 15 for finite numbers up to 448 and has no infinity.
+// Internally put the sign one bit higher, leaving room for a NaN sentinel.
+fn decode_e4(x: u8) -> u64 {
+    if x & 0x7f == 0x7f { return 0xfc; }
+    ((x & 0x80) as u64) << 1 | (x & 0x7f) as u64
+}
+
+fn encode_e4(x: u64) -> u8 {
+    if x & 0xff >= 0x7f { return 0x7f; }
+    ((x >> 1) as u8 & 0x80) | (x as u8 & 0x7f)
+}

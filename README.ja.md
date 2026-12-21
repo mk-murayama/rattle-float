@@ -1,71 +1,138 @@
 # Rattle Float
 
-[Rattle](https://github.com/RattleSolana/rattlec) で書いた Solana プログラムから、単精度と倍精度の浮動小数点演算を使えます。[float.rt](float.rt) をプログラムと同じディレクトリへコピーしてください。ライブラリの計算に使うのは整数演算だけで、外部依存やシステムコールはありません。
+**[Rattle](https://github.com/RattleSolana/rattlec) と Solana Rust で、整数演算だけを使って浮動小数点を扱えます。** 二進8形式と十進3形式に対応し、全110方向で直接変換できます。演算ライブラリはヒープ、浮動小数点命令、システムコール、外部ライブラリを使いません。
 
-[English](README.md) · [ZIP をダウンロード](https://github.com/mk-murayama/rattle-float/archive/refs/heads/main.zip) · [最小の実行例](example.rt)
+[English](README.md) · [ZIP をダウンロード](https://github.com/mk-murayama/rattle-float/archive/refs/heads/main.zip) · [API リファレンス](docs/API.ja.md) · [検証方法と実測値](docs/verification.md) · [MIT](LICENSE)
 
-## 精度の違いを試す
+## どの精度を使うか
 
-1 に 2⁻⁵² を加えてみます。倍精度では 1 より大きい、隣の表現可能な値になります。これを単精度に変換すると 1 に丸まります。
+- **回転・投影・衝突判定には `f64`** が出発点です。JavaScript の `Number` や一般的な Python の `float` と同じ倍精度です。保存容量を抑えたい場合は `f32` でも必要な精度を保てるか試せます。
+- **小さな差を残したいときは `f128`** を使えます。有効113ビットで、十進で約34桁です。1 に 2⁻¹¹² を足した違いを保持できます。
+- **`0.1` を正確に表すには `d64` や `d128`** が適しています。最初から十進文字列、または整数の係数と10の指数を渡します。既存の `f64` から変換すると、すでに生じた丸め誤差も引き継ぎます。
+
+| モジュール | 形式 | 格納型 | 有効桁 | 正の最小値 |
+| --- | --- | --- | ---: | ---: |
+| `f128` | 四倍精度 binary128 | `u128` | 113 ビット | 2⁻¹⁶⁴⁹⁴ |
+| `f80` | x87 拡張精度 | `u128` の下位80ビット | 64 ビット | 2⁻¹⁶⁴⁴⁵ |
+| `f64` | 倍精度 binary64 | `u64` | 53 ビット | 2⁻¹⁰⁷⁴ |
+| `f32` | 単精度 binary32 | `u32` | 24 ビット | 2⁻¹⁴⁹ |
+| `f16` | 半精度 binary16 | `u16` | 11 ビット | 2⁻²⁴ |
+| `bf16` | bfloat16 | `u16` | 8 ビット | 2⁻¹³³ |
+| `e4m3fn` | FP8 E4M3FN | `u8` | 4 ビット | 2⁻⁹ |
+| `e5m2` | FP8 E5M2 | `u8` | 3 ビット | 2⁻¹⁶ |
+| `d128` | decimal128 BID | `u128` | 34 桁 | 10⁻⁶¹⁷⁶ |
+| `d64` | decimal64 BID | `u64` | 16 桁 | 10⁻³⁹⁸ |
+| `d32` | decimal32 BID | `u32` | 7 桁 | 10⁻¹⁰¹ |
+
+有効桁を p とすると、二進は −2ᵖ から +2ᵖ、十進は −10ᵖ から +10ᵖ のすべての整数を正確に表せます。どの形式も精度には上限があります。たとえば 1/3 は `d128` でも丸めが必要です。トークンの残高は最小単位の整数で管理してください。
+
+## Rattle から使う
+
+二進なら [float.rt](float.rt)、十進なら [decimal.rt](decimal.rt) を自分のプログラムと同じディレクトリにコピーします。両方を同時に使うこともできます。Rattle 0.4.0 では、格納型は整数です。浮動小数点の加算は `f64::add(a, b)` と書きます。通常の `a + b` は生の整数ビット列を加算します。
 
 ```rust
 #![dialect(Rust)]
 mod float;
-use float::{f32, f64};
+mod decimal;
+use float::{f64, f128, rounding};
+use decimal::d64;
 
 fn entrypoint() -> u64 {
-    let step = f64::div(f64::ONE, f64::from_u64(1u64 << 52));
-    let next = f64::add(f64::ONE, step);
-    let rounded = f32::from_f64(next);
-    sol::log_u64(next, rounded as u64, 0, 0, 0);
+    let next = f128::add(f128::ONE, f128::EPSILON);
+    let (narrow, status) = f64::from_f128_round(next, rounding::NEAREST_EVEN);
+    let tenth = d64::from_parts(false, 1, -1);
+    let sum = d64::add(tenth, d64::from_ratio(2, 10));
+    sol::log_u64(next as u64, (next >> 64) as u64, narrow, status as u64, sum);
     0
 }
 ```
 
-`rattlec build example.rt --strict -o example.so` でビルドします。LiteSVM でのログの先頭2語は、倍精度の `0x3ff0000000000001`（1.0000000000000002）と単精度の `0x3f800000`（1.0）です。
+ログの先頭2語は 1 + 2⁻¹¹² の下位・上位64ビットです。次の2語は `f64` に丸めた値 1 と、差が失われたことを示す `INEXACT` です。最後の1語は十進の 0.3 を表します。
 
-| モジュール | 格納型 | 有効ビット数 | 連続する整数を正確に表せる範囲 | 同じ値に復元できる10進表示の桁数 |
-| --- | --- | ---: | --- | ---: |
-| `f32` | `u32` | 24 | −2²⁴ 〜 2²⁴ | 最大9桁 |
-| `f64` | `u64` | 53 | −2⁵³ 〜 2⁵³ | 最大17桁 |
+Solana 上で二進と十進を相互変換するときは、両ファイルに加えて [radix.rt](radix.rt) をコピーし、`mod radix;` を宣言します。たとえば `radix::d64_to_f128(tenth)` で十進の 0.1 を四倍精度に直接変換できます。丸めは最後の1回だけです。二進だけ、または十進だけを使う場合は `radix.rt` を省略できます。
 
-`f64` は JavaScript の Number や一般的な Python の float と同じ精度です。Rattle では IEEE 754 のビット列を整数に格納します。3.0 は `f64::from_i64(3)` で作ります。生の整数 `3` を渡すと、3 × 2⁻¹⁰⁷⁴ を表すビット列として解釈されます。加算には `f64::add(a, b)` を使います。通常の `a + b` は整数の加算です。
-
-## ブラウザで見比べる
-
-ZIP を展開して [index.html](index.html) を開きます。一時停止して **f32** と **f64** を切り替えると、同じフレームの座標、符号・指数部・仮数部、消費 CU を比較できます。「最初の衝突へ移動」で192フレーム目に移動します。どちらの精度でも192〜201フレーム目に点が判定円に入ります。
-
-[demo.rt](demo.rt) は、あらかじめ求めた正弦と余弦で点を1回あたり1.5度回転させ、傾けた単位円を透視投影して、点と円の衝突を判定します。[test_vm.py](test_vm.py) が LiteSVM の出力を次のステップに渡します。ブラウザは[記録済みの座標と判定結果](trace.js)をオフラインで再生します。ウォレットや RPC は不要です。
-
-| 240ステップの測定結果 | 単精度 | 倍精度 |
-| --- | ---: | ---: |
-| 1周後の投影前の座標と始点 (1, 0) の距離 | 2.63 × 10⁻⁶ | 3.70 × 10⁻¹⁵ |
-| 1ステップの最大消費 CU | 5,713 | 6,318 |
-
-## API
-
-| 用途 | `f32` | `f64` |
-| --- | --- | --- |
-| 定数 | `ZERO`, `ONE`, `PI`, `INFINITY`, `NAN` | 同名 |
-| 演算 | `add(a,b)`, `sub(a,b)`, `mul(a,b)`, `div(a,b)`, `sqrt(x)` | 同名 |
-| 符号・分類 | `neg(x)`, `abs(x)`, `is_finite(x)`, `is_nan(x)` | 同名 |
-| 数値比較 | `eq(a,b)`, `lt(a,b)`, `le(a,b)` | 同名 |
-| 整数から | `from_i32(n)`, `from_u32(n)` | `from_i64(n)`, `from_u64(n)` |
-| 整数へ（戻り値は `Option`） | `to_i32(x)`, `to_u32(x)` | `to_i64(x)`, `to_u64(x)` |
-| 精度の変換 | `f32::from_f64(x)` | `f64::from_f32(x)` |
-
-- 丸めは最近接偶数丸めです。非正規化数、符号付きゼロ、無限大に対応します。有限の非ゼロ値をゼロで割ると符号付き無限大になり、0/0 や負数の平方根は NaN になります。
-- 演算と精度変換で生じる NaN は `0x7fc00000` または `0x7ff8000000000000` に統一します。符号操作は NaN のペイロードを保持します。NaN を含む比較はすべて偽です。正と負のゼロは等しいと判定します。
-- 整数への変換はゼロ方向に小数部を切り捨てます。非有限値や範囲外の結果は `None` です。符号なし整数への変換では −0 を除く負の入力も拒否します。
-- IEEE 754 のうち上記の演算に対応します。丸めモードの変更、例外フラグ、10進数の厳密な計算には対応していません。トークン残高には最小単位の整数を使ってください。本ライブラリは未監査です。
-
-[デモの IDL](demo.json) はリトルエンディアンの整数を受け取ります。[JavaScript の例](README.md#passing-values-from-a-client)のように、DataView で浮動小数点のバイト列を直接書き込めます。64ビットのログを読む際は、16進文字列を `BigInt` に渡すと全ビットを保持できます。
-
-## 検証
-
-Linux、Git、Rust、Python 3.12 の環境で、リポジトリのルートから実行します。
+[二進の最小例](example.rt)は `float.rt` だけで動きます。[組み合わせ例](precision.rt)は3ファイルを使い、途中で `f64` を経由すると `f32` の結果が1段階ずれる例を示します。
 
 ```sh
+rattlec build example.rt --strict -o example.so
+rattlec build precision.rt --strict -o precision.so
+```
+
+## Rust から使う
+
+[`no_std` の Rust クレート](lib.rs) は Rattle 版と同じソースを使います。Cargo から GitHub のリポジトリを直接参照できます。
+
+```sh
+cargo add rattle-float --git https://github.com/mk-murayama/rattle-float
+```
+
+```rust
+use rattle_float::{d64, flags, rounding};
+
+let price = d64::from_parts(false, 1005, -3);  // 1.005
+let (cents, status) = d64::quantize_round(price, -2, rounding::NEAREST_EVEN);
+assert_eq!(d64::coefficient(cents), Some(100));
+assert_eq!(d64::exponent(cents), Some(-2));    // 1.00
+assert_eq!(status, flags::INEXACT);
+
+let half = d64::from_parts(false, 5, -1);
+assert_eq!(rattle_float::radix::d64_to_f64(half), 0x3fe0_0000_0000_0000);
+```
+
+## ブラウザで精度と軌道を比べる
+
+ZIP を展開して [index.html](index.html) を開きます。ブラウザでローカルファイルを開けない場合は、展開先で `python3 -m http.server 8000 --bind 127.0.0.1` を実行し、`http://127.0.0.1:8000/` を開いてください。
+
+**精度比較**では、入力した十進文字列をブラウザ内の整数演算で変換します。`0.1`、`1 + 2⁻¹¹²`、`2⁵³ + 1` を試してみてください。形式を選ぶと、Rattle 用の定数、送信用のリトルエンディアンのバイト列、格納値の正確な十進表記をコピーできます。`python3 tools/standalone.py` で、1ファイルで使える HTML も作れます。
+
+[![0.1 を11形式で表した値、誤差、格納ビット列の比較](docs/preview-ja.png)](index.html)
+
+**軌道再生**では、各形式で計算した240ステップの記録を再生します。[demo.rt](demo.rt) が事前に求めた正弦と余弦で点を1回につき1.5度回転させ、XY 平面に透視投影して円との衝突を判定します。[test_vm.py](test_vm.py) が LiteSVM の出力を次の命令に渡します。ブラウザは[記録済みの結果](trace.js)を再生します。ウォレットと RPC 接続は不要です。
+
+[![四倍精度で最初の衝突を検出した192フレーム目](docs/orbit-ja.png)](index.html#orbit)
+
+| 形式 | 240ステップ後のずれ | 衝突したフレーム | 1ステップの最大消費 CU |
+| --- | ---: | ---: | ---: |
+| `f16` | 5.94 × 10⁻² | 192〜202 | 5,822 |
+| `bf16` | 7.84 × 10⁻² | 192〜199 | 5,767 |
+| `f32` | 2.63 × 10⁻⁶ | 192〜201 | 5,622 |
+| `f64` | 3.44 × 10⁻¹⁵ | 192〜201 | 6,138 |
+| `f80` | 2.18 × 10⁻¹⁸ | 192〜201 | 19,287 |
+| `f128` | 1.12 × 10⁻³² | 192〜201 | 17,260 |
+| `d32` | 4.94 × 10⁻⁶ | 192〜201 | 33,072 |
+| `d64` | 5.06 × 10⁻¹⁵ | 192〜201 | 35,321 |
+| `d128` | 5.07 × 10⁻³³ | 192〜201 | 56,122 |
+| `e4m3fn` | 0.5 | なし | 6,904 |
+| `e5m2` | 0.25 | なし | 5,522 |
+
+ずれは、投影前の最終位置から初期位置 (1, 0) までの距離です。FP8 では小さな変化が丸め落とされ、点が途中で止まります。CU はこのデモで観測した最大値で、命令の振り分け、アカウント確認、ログ出力を含みます。実際に使うプログラムと入力で計算量を確認してください。
+
+## クライアント側で値を作る
+
+[Python](rattle_float.py) と [JavaScript](float.js) は、二進と十進の間も含め、異なる11形式間の全110方向の変換に対応します。入力値が先に丸まらないよう、文字列を渡します。
+
+```sh
+python3 rattle_float.py all 0.1
+python3 rattle_float.py f128 -1e-4932 --round down
+python3 rattle_float.py f64 0x3fb999999999999a --exact
+python3 rattle_float.py d128 0x3fb999999999999a --from f64
+```
+
+```js
+const rf = require("./float.js");
+const {bits, flags} = rf.encode("0.1", "f128");
+const bytes = rf.wire(bits, "f128");
+console.log(rf.literal(bits, "f128"), flags);
+console.log(rf.decode(rf.fromWire(bytes, "f128"), "f128"));
+```
+
+## 手元で検証する
+
+```sh
+# Rust、Python 3.12、Node 22 以降でホスト側を確認
+./verify.sh --quick
+
+# Rattle と LiteSVM でも確認
 cargo install --locked --git https://github.com/RattleSolana/rattlec --rev eee9c6df9c64ac21383cff5d95dbcc9b195991e5 rattlec
 python3 -m venv .venv
 . .venv/bin/activate
@@ -73,13 +140,6 @@ python -m pip install -r requirements.txt
 ./verify.sh
 ```
 
-同じ [float.rt](float.rt) を Rust としてコンパイルし、各精度1,000万組の入力で標準型と照合します。次にコンパイルした sBPF を LiteSVM で実行し、最小例、演算・比較・変換58,512件、軌道計480フレームを確認します。IDL と再生データの再生成結果も照合します。
+Solana Rust 版のビルド、総当たり検証、ブラウザテスト、Berkeley SoftFloat・GCC との照合手順を[検証資料](docs/verification.md)にまとめています。演算を変更するときは [src/](src/) を編集し、`python3 tools/generate.py` を実行して配布ファイルを更新してください。
 
-| 実測した最大 CU | 加算 | 減算 | 乗算 | 除算 | 平方根 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 単精度 | 910 | 918 | 862 | 870 | 693 |
-| 倍精度 | 949 | 954 | 935 | 1,075 | 1,491 |
-
-この値はデモの命令振り分け、アカウント検査、ログ出力を含む測定値です。実際の消費 CU は入力やコンパイラ、呼び出し元により変わります。
-
-[MIT ライセンス](LICENSE) · [不具合を報告](https://github.com/mk-murayama/rattle-float/issues)
+丸め、特殊値、IEEE 754 の対応範囲、バイト列の仕様は [API リファレンス](docs/API.ja.md)を参照してください。独立したプロジェクトで、第三者によるセキュリティ監査は受けていません。[不具合を報告する](https://github.com/mk-murayama/rattle-float/issues)

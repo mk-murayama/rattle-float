@@ -1,0 +1,259 @@
+// Demo only. Generated from src/orbit.rt.in by tools/generate.py.
+use super::float::{f16, bf16, f32, f64, f128, f80, e4m3fn, e5m2};
+use super::decimal::{d32, d64, d128};
+
+// Rotate by 1.5 degrees, tilt with cos = 0.6 and sin = 0.8, then
+// project with focal length 4. Check a disk at (0.5, -0.65), r = 0.16.
+pub fn step_f16(x: u16, y: u16) -> u64 {
+    let c = 0x3bffu16;
+    let s = 0x26b4u16;
+    let u = f16::sub(f16::mul(c, x), f16::mul(s, y));
+    let v = f16::add(f16::mul(s, x), f16::mul(c, y));
+
+    let focal = 0x4400u16;
+    let depth = f16::add(focal, f16::mul(0x3a66u16, v));
+    let scale = f16::div(focal, depth);
+    let px = f16::mul(u, scale);
+    let py = f16::mul(f16::mul(0x38cdu16, v), scale);
+
+    let dx = f16::sub(px, 0x3800u16);
+    let dy = f16::sub(py, 0xb933u16);
+    let r = 0x311fu16;
+    let d2 = f16::add(f16::mul(dx, dx), f16::mul(dy, dy));
+    let hit = f16::le(d2, f16::mul(r, r));
+    sol::log_u64(u as u64, v as u64, px as u64, py as u64, hit as u64);
+    0
+}
+
+// Rotate by 1.5 degrees, tilt with cos = 0.6 and sin = 0.8, then
+// project with focal length 4. Check a disk at (0.5, -0.65), r = 0.16.
+pub fn step_bf16(x: u16, y: u16) -> u64 {
+    let c = 0x3f80u16;
+    let s = 0x3cd6u16;
+    let u = bf16::sub(bf16::mul(c, x), bf16::mul(s, y));
+    let v = bf16::add(bf16::mul(s, x), bf16::mul(c, y));
+
+    let focal = 0x4080u16;
+    let depth = bf16::add(focal, bf16::mul(0x3f4du16, v));
+    let scale = bf16::div(focal, depth);
+    let px = bf16::mul(u, scale);
+    let py = bf16::mul(bf16::mul(0x3f1au16, v), scale);
+
+    let dx = bf16::sub(px, 0x3f00u16);
+    let dy = bf16::sub(py, 0xbf26u16);
+    let r = 0x3e24u16;
+    let d2 = bf16::add(bf16::mul(dx, dx), bf16::mul(dy, dy));
+    let hit = bf16::le(d2, bf16::mul(r, r));
+    sol::log_u64(u as u64, v as u64, px as u64, py as u64, hit as u64);
+    0
+}
+
+// Rotate by 1.5 degrees, tilt with cos = 0.6 and sin = 0.8, then
+// project with focal length 4. Check a disk at (0.5, -0.65), r = 0.16.
+pub fn step_f32(x: u32, y: u32) -> u64 {
+    let c = 0x3f7f_e98bu32;
+    let s = 0x3cd6_710au32;
+    let u = f32::sub(f32::mul(c, x), f32::mul(s, y));
+    let v = f32::add(f32::mul(s, x), f32::mul(c, y));
+
+    let focal = 0x4080_0000u32;
+    let depth = f32::add(focal, f32::mul(0x3f4c_cccdu32, v));
+    let scale = f32::div(focal, depth);
+    let px = f32::mul(u, scale);
+    let py = f32::mul(f32::mul(0x3f19_999au32, v), scale);
+
+    let dx = f32::sub(px, 0x3f00_0000u32);
+    let dy = f32::sub(py, 0xbf26_6666u32);
+    let r = 0x3e23_d70au32;
+    let d2 = f32::add(f32::mul(dx, dx), f32::mul(dy, dy));
+    let hit = f32::le(d2, f32::mul(r, r));
+    sol::log_u64(u as u64, v as u64, px as u64, py as u64, hit as u64);
+    0
+}
+
+// Rotate by 1.5 degrees, tilt with cos = 0.6 and sin = 0.8, then
+// project with focal length 4. Check a disk at (0.5, -0.65), r = 0.16.
+pub fn step_f64(x: u64, y: u64) -> u64 {
+    let c = 0x3fef_fd31_5bbf_4275u64;
+    let s = 0x3f9a_ce21_4390_ca91u64;
+    let u = f64::sub(f64::mul(c, x), f64::mul(s, y));
+    let v = f64::add(f64::mul(s, x), f64::mul(c, y));
+
+    let focal = 0x4010_0000_0000_0000u64;
+    let depth = f64::add(focal, f64::mul(0x3fe9_9999_9999_999au64, v));
+    let scale = f64::div(focal, depth);
+    let px = f64::mul(u, scale);
+    let py = f64::mul(f64::mul(0x3fe3_3333_3333_3333u64, v), scale);
+
+    let dx = f64::sub(px, 0x3fe0_0000_0000_0000u64);
+    let dy = f64::sub(py, 0xbfe4_cccc_cccc_cccdu64);
+    let r = 0x3fc4_7ae1_47ae_147bu64;
+    let d2 = f64::add(f64::mul(dx, dx), f64::mul(dy, dy));
+    let hit = f64::le(d2, f64::mul(r, r));
+    sol::log_u64(u as u64, v as u64, px as u64, py as u64, hit as u64);
+    0
+}
+
+// Rotate by 1.5 degrees, tilt with cos = 0.6 and sin = 0.8, then
+// project with focal length 4. Check a disk at (0.5, -0.65), r = 0.16.
+pub fn step_f128(x: u128, y: u128) -> u64 {
+    let c = 0x3ffe_ffd3_15bb_f427_52e7_8ba7_b805_9847u128;
+    let s = 0x3ff9_ace2_1439_0ca9_1048_4881_acfd_dd63u128;
+    let u = f128::sub(f128::mul(c, x), f128::mul(s, y));
+    let v = f128::add(f128::mul(s, x), f128::mul(c, y));
+
+    let focal = 0x4001_0000_0000_0000_0000_0000_0000_0000u128;
+    let depth = f128::add(focal, f128::mul(0x3ffe_9999_9999_9999_9999_9999_9999_999au128, v));
+    let scale = f128::div(focal, depth);
+    let px = f128::mul(u, scale);
+    let py = f128::mul(f128::mul(0x3ffe_3333_3333_3333_3333_3333_3333_3333u128, v), scale);
+
+    let dx = f128::sub(px, 0x3ffe_0000_0000_0000_0000_0000_0000_0000u128);
+    let dy = f128::sub(py, 0xbffe_4ccc_cccc_cccc_cccc_cccc_cccc_cccdu128);
+    let r = 0x3ffc_47ae_147a_e147_ae14_7ae1_47ae_147bu128;
+    let d2 = f128::add(f128::mul(dx, dx), f128::mul(dy, dy));
+    let hit = f128::le(d2, f128::mul(r, r));
+    sol::log_u64(u as u64, (u >> 64) as u64, v as u64, (v >> 64) as u64, hit as u64);
+    sol::log_u64(px as u64, (px >> 64) as u64, py as u64, (py >> 64) as u64, 0);
+    0
+}
+
+// Rotate by 1.5 degrees, tilt with cos = 0.6 and sin = 0.8, then
+// project with focal length 4. Check a disk at (0.5, -0.65), r = 0.16.
+pub fn step_f80(x: u128, y: u128) -> u64 {
+    let c = 0x3ffe_ffe9_8add_fa13_a974u128;
+    let s = 0x3ff9_d671_0a1c_8654_8824u128;
+    let u = f80::sub(f80::mul(c, x), f80::mul(s, y));
+    let v = f80::add(f80::mul(s, x), f80::mul(c, y));
+
+    let focal = 0x4001_8000_0000_0000_0000u128;
+    let depth = f80::add(focal, f80::mul(0x3ffe_cccc_cccc_cccc_cccdu128, v));
+    let scale = f80::div(focal, depth);
+    let px = f80::mul(u, scale);
+    let py = f80::mul(f80::mul(0x3ffe_9999_9999_9999_999au128, v), scale);
+
+    let dx = f80::sub(px, 0x3ffe_8000_0000_0000_0000u128);
+    let dy = f80::sub(py, 0xbffe_a666_6666_6666_6666u128);
+    let r = 0x3ffc_a3d7_0a3d_70a3_d70au128;
+    let d2 = f80::add(f80::mul(dx, dx), f80::mul(dy, dy));
+    let hit = f80::le(d2, f80::mul(r, r));
+    sol::log_u64(u as u64, (u >> 64) as u64, v as u64, (v >> 64) as u64, hit as u64);
+    sol::log_u64(px as u64, (px >> 64) as u64, py as u64, (py >> 64) as u64, 0);
+    0
+}
+
+// Rotate by 1.5 degrees, tilt with cos = 0.6 and sin = 0.8, then
+// project with focal length 4. Check a disk at (0.5, -0.65), r = 0.16.
+pub fn step_e4m3fn(x: u8, y: u8) -> u64 {
+    let c = 0x38u8;
+    let s = 0xdu8;
+    let u = e4m3fn::sub(e4m3fn::mul(c, x), e4m3fn::mul(s, y));
+    let v = e4m3fn::add(e4m3fn::mul(s, x), e4m3fn::mul(c, y));
+
+    let focal = 0x48u8;
+    let depth = e4m3fn::add(focal, e4m3fn::mul(0x35u8, v));
+    let scale = e4m3fn::div(focal, depth);
+    let px = e4m3fn::mul(u, scale);
+    let py = e4m3fn::mul(e4m3fn::mul(0x32u8, v), scale);
+
+    let dx = e4m3fn::sub(px, 0x30u8);
+    let dy = e4m3fn::sub(py, 0xb2u8);
+    let r = 0x22u8;
+    let d2 = e4m3fn::add(e4m3fn::mul(dx, dx), e4m3fn::mul(dy, dy));
+    let hit = e4m3fn::le(d2, e4m3fn::mul(r, r));
+    sol::log_u64(u as u64, v as u64, px as u64, py as u64, hit as u64);
+    0
+}
+
+// Rotate by 1.5 degrees, tilt with cos = 0.6 and sin = 0.8, then
+// project with focal length 4. Check a disk at (0.5, -0.65), r = 0.16.
+pub fn step_e5m2(x: u8, y: u8) -> u64 {
+    let c = 0x3cu8;
+    let s = 0x27u8;
+    let u = e5m2::sub(e5m2::mul(c, x), e5m2::mul(s, y));
+    let v = e5m2::add(e5m2::mul(s, x), e5m2::mul(c, y));
+
+    let focal = 0x44u8;
+    let depth = e5m2::add(focal, e5m2::mul(0x3au8, v));
+    let scale = e5m2::div(focal, depth);
+    let px = e5m2::mul(u, scale);
+    let py = e5m2::mul(e5m2::mul(0x39u8, v), scale);
+
+    let dx = e5m2::sub(px, 0x38u8);
+    let dy = e5m2::sub(py, 0xb9u8);
+    let r = 0x31u8;
+    let d2 = e5m2::add(e5m2::mul(dx, dx), e5m2::mul(dy, dy));
+    let hit = e5m2::le(d2, e5m2::mul(r, r));
+    sol::log_u64(u as u64, v as u64, px as u64, py as u64, hit as u64);
+    0
+}
+
+// Rotate by 1.5 degrees, tilt with cos = 0.6 and sin = 0.8, then
+// project with focal length 4. Check a disk at (0.5, -0.65), r = 0.16.
+pub fn step_d32(x: u32, y: u32) -> u64 {
+    let c = 0x6bd8_891du32;
+    let s = 0x2ea7_f15fu32;
+    let u = d32::sub(d32::mul(c, x), d32::mul(s, y));
+    let v = d32::add(d32::mul(s, x), d32::mul(c, y));
+
+    let focal = 0x3280_0004u32;
+    let depth = d32::add(focal, d32::mul(0x3200_0008u32, v));
+    let scale = d32::div(focal, depth);
+    let px = d32::mul(u, scale);
+    let py = d32::mul(d32::mul(0x3200_0006u32, v), scale);
+
+    let dx = d32::sub(px, 0x3200_0005u32);
+    let dy = d32::sub(py, 0xb180_0041u32);
+    let r = 0x3180_0010u32;
+    let d2 = d32::add(d32::mul(dx, dx), d32::mul(dy, dy));
+    let hit = d32::le(d2, d32::mul(r, r));
+    sol::log_u64(u as u64, v as u64, px as u64, py as u64, hit as u64);
+    0
+}
+
+// Rotate by 1.5 degrees, tilt with cos = 0.6 and sin = 0.8, then
+// project with focal length 4. Check a disk at (0.5, -0.65), r = 0.16.
+pub fn step_d64(x: u64, y: u64) -> u64 {
+    let c = 0x6bf3_83d4_9585_d9b5u64;
+    let s = 0x2fa9_4cc7_9284_faf3u64;
+    let u = d64::sub(d64::mul(c, x), d64::mul(s, y));
+    let v = d64::add(d64::mul(s, x), d64::mul(c, y));
+
+    let focal = 0x31c0_0000_0000_0004u64;
+    let depth = d64::add(focal, d64::mul(0x31a0_0000_0000_0008u64, v));
+    let scale = d64::div(focal, depth);
+    let px = d64::mul(u, scale);
+    let py = d64::mul(d64::mul(0x31a0_0000_0000_0006u64, v), scale);
+
+    let dx = d64::sub(px, 0x31a0_0000_0000_0005u64);
+    let dy = d64::sub(py, 0xb180_0000_0000_0041u64);
+    let r = 0x3180_0000_0000_0010u64;
+    let d2 = d64::add(d64::mul(dx, dx), d64::mul(dy, dy));
+    let hit = d64::le(d2, d64::mul(r, r));
+    sol::log_u64(u as u64, v as u64, px as u64, py as u64, hit as u64);
+    0
+}
+
+// Rotate by 1.5 degrees, tilt with cos = 0.6 and sin = 0.8, then
+// project with focal length 4. Check a disk at (0.5, -0.65), r = 0.16.
+pub fn step_d128(x: u128, y: u128) -> u64 {
+    let c = 0x2ffd_ecde_7e40_29fd_8e8d_6442_ff8d_867fu128;
+    let s = 0x2ffa_810f_f42d_9b88_1b2d_af4f_7450_c742u128;
+    let u = d128::sub(d128::mul(c, x), d128::mul(s, y));
+    let v = d128::add(d128::mul(s, x), d128::mul(c, y));
+
+    let focal = 0x3040_0000_0000_0000_0000_0000_0000_0004u128;
+    let depth = d128::add(focal, d128::mul(0x303e_0000_0000_0000_0000_0000_0000_0008u128, v));
+    let scale = d128::div(focal, depth);
+    let px = d128::mul(u, scale);
+    let py = d128::mul(d128::mul(0x303e_0000_0000_0000_0000_0000_0000_0006u128, v), scale);
+
+    let dx = d128::sub(px, 0x303e_0000_0000_0000_0000_0000_0000_0005u128);
+    let dy = d128::sub(py, 0xb03c_0000_0000_0000_0000_0000_0000_0041u128);
+    let r = 0x303c_0000_0000_0000_0000_0000_0000_0010u128;
+    let d2 = d128::add(d128::mul(dx, dx), d128::mul(dy, dy));
+    let hit = d128::le(d2, d128::mul(r, r));
+    sol::log_u64(u as u64, (u >> 64) as u64, v as u64, (v >> 64) as u64, hit as u64);
+    sol::log_u64(px as u64, (px >> 64) as u64, py as u64, (py >> 64) as u64, 0);
+    0
+}

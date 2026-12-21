@@ -1,0 +1,17 @@
+// Rounding mode values follow Berkeley SoftFloat. No global state is used.
+pub mod rounding {
+    pub const NEAREST_EVEN: u8 = 0;
+    pub const TO_ZERO: u8 = 1;
+    pub const DOWN: u8 = 2;
+    pub const UP: u8 = 3;
+    pub const NEAREST_AWAY: u8 = 4;
+}
+
+// Per-operation status. Flags may be ORed together by the caller.
+pub mod flags {
+    pub const INEXACT: u8 = 1;
+    pub const UNDERFLOW: u8 = 2;
+    pub const OVERFLOW: u8 = 4;
+    pub const DIV_BY_ZERO: u8 = 8;
+    pub const INVALID: u8 = 16;
+}

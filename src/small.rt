@@ -1,0 +1,45 @@
+// Normalized input significands have at most 53 bits.
+fn product(x: u64, y: u64, f: i64) -> u64 {
+    if f == 52 {
+        // The product is at most 106 bits, so no overflow check is needed.
+        let p = x as u128 * y as u128;
+        return (p >> 49) as u64 | ((p as u64 & ((1u64 << 49) - 1)) != 0) as u64;
+    }
+    // Each factor has at most 24 bits here.
+    let p = x.wrapping_mul(y);
+    if f == 23 { return (p >> 20) | (p & 0xfffff != 0) as u64; }
+    if f == 2 { return p << 1; }
+    shift_jam(p, f.wrapping_sub(3))
+}
+
+// The dividend has already been normalized to y <= x < 2y.
+fn quotient(x: u64, y: u64, f: i64) -> u64 {
+    if f == 52 {
+        let n = (x as u128) << 55;
+        let q = n / y as u128;
+        return q as u64 | (q as u64 as u128 * y as u128 != n) as u64;
+    }
+    let n = x << f.wrapping_add(3);
+    (n / y) | (n % y != 0) as u64
+}
+
+// Integer Newton iteration from above. The remainder supplies sticky.
+fn root(m: u64, odd: i64, f: i64) -> u64 {
+    let mut r = 16u64 << f;
+    if f == 52 {
+        let n = (m as u128) << (58 + odd);
+        loop {
+            let next = (r + (n / r as u128) as u64) >> 1;
+            if next >= r { break; }
+            r = next;
+        }
+        return r | (r as u128 * r as u128 != n) as u64;
+    }
+    let n = m << f.wrapping_add(6).wrapping_add(odd);
+    loop {
+        let next = (r + n / r) >> 1;
+        if next >= r { break; }
+        r = next;
+    }
+    r | (r * r != n) as u64
+}

@@ -1,0 +1,17 @@
+[package]
+name = "rattle-float"
+version = "0.1.0"
+edition = "2021"
+description = "Integer-only binary and decimal floating-point arithmetic for Rattle and Rust"
+license = "MIT"
+repository = "https://github.com/mk-murayama/rattle-float"
+publish = false
+# The standalone comparators in tests/ have separate native toolchains.
+autotests = false
+
+[lib]
+path = "lib.rs"
+
+[[test]]
+name = "api"
+path = "tests/api.rs"

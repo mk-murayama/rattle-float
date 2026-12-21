@@ -1,0 +1,109 @@
+// The normalized input coefficient is below 2^113 before padding.
+// Special sentinels stay above all scaled coefficients (<2*10^36).
+const INF: u128 = 1u128 << 127;
+const QNAN: u128 = (1u128 << 127) + 1;
+const SNAN: u128 = (1u128 << 127) + 2;
+
+// Return floor(log2(c)) for nonzero c.
+fn leading(c: u128) -> i64 {
+    let mut n = 0i64;
+    let mut x = c as u64;
+    if c >> 64 != 0 {
+        n = 64;
+        x = (c >> 64) as u64;
+    }
+    if x >> 32 != 0 { x >>= 32; n += 32; }
+    if x >> 16 != 0 { x >>= 16; n += 16; }
+    if x >> 8 != 0 { x >>= 8; n += 8; }
+    if x >> 4 != 0 { x >>= 4; n += 4; }
+    if x >> 2 != 0 { x >>= 2; n += 2; }
+    n + (x >> 1) as i64
+}
+
+// Both fixed-point logarithms are exact floors over their input domains.
+// The generator checks the powers, approximation error and distances
+// to integer boundaries with arbitrary-size integer arithmetic.
+fn log2_ten(k: i64) -> i64 { (k * 891_723_283) >> 28 }
+
+// 0 <= r <= 54. 5^54 fits in 126 bits.
+fn five(r: i64) -> u128 {
+    let mut x = 1u128;
+    if r & 32 != 0 { x = 23_283_064_365_386_962_890_625; }
+    if r & 16 != 0 { x *= 152_587_890_625; }
+    if r & 8 != 0 { x *= 390_625; }
+    if r & 4 != 0 { x *= 625; }
+    if r & 2 != 0 { x *= 25; }
+    if r & 1 != 0 { x *= 5; }
+    x
+}
+
+// floor(((h << 128) + l) * m / 2^128).
+fn high_product(h: u128, l: u128, m: u128) -> (u128, u128) {
+    let (hi, lo) = full_product(h, m);
+    let (extra, _) = full_product(l, m);
+    let sum = lo.wrapping_add(extra);
+    (hi + (sum < lo) as u128, sum)
+}
+
+// Given -6176 <= k <= 6111, approximate the normalized multiplier
+// U = 10^k * 2^(255 - floor(log2(10^k))) from above. The table stores
+// floor(U) for multiples of 55. The other factor is an exact power of
+// five. Two truncations lose <2 units before the final 0- or 1-bit shift.
+// Adding 4 therefore gives an upper bound A with 0 <= A - U <= 4.
+fn power(k: i64) -> (u128, u128) {
+    let r = (k + 6215) % 55;
+    let g = k - r;
+    let (h, l) = cached(g);
+    if r == 0 { return (h, l + 1); }
+    let m = five(r) << (127 + r - log2_ten(r));
+    let (mut hi, mut lo) = high_product(h, l, m);
+    if log2_ten(g) + log2_ten(r) == log2_ten(k) {
+        hi = (hi << 1) | (lo >> 127);
+        lo <<= 1;
+    }
+    let sum = lo.wrapping_add(4);
+    (hi + (sum < lo) as u128, sum)
+}
+
+// Input c is normalized with bit 127 set. The exact target T satisfies
+// T * 2^(254-t) = U * c / 2^128. The minimum distance of a noninteger
+// T to an integer exceeds 19 in these scaled units (tools/radix.py).
+// A residue below 4 after truncation thus identifies an exact integer.
+// Jam any further fraction into the last bit of a discarded guard digit.
+fn scaled(c: u128, k: i64, t: i64) -> u128 {
+    let (high, low) = power(k);
+    let (h, l) = high_product(high, low, c);
+    let shift = 126 - t;
+    let z = h >> shift;
+    z | (l >= 4 || z << shift != h) as u128
+}
+
+// Input c * 10^q. Keep >= 116 binary digits, including the three low
+// guard, round and sticky bits needed for binary128.
+fn to_binary(c: u128, q: i32, negative: bool) -> (u128, i32, bool) {
+    if c == 0 { return (0, 0, negative); }
+    let b = leading(c);
+    let k = q as i64;
+    let m = scaled(c << (127 - b), k, 115);
+    (m, (b + log2_ten(k) - 115) as i32, negative)
+}
+
+// Input m * 2^e. Keep 36 or 37 decimal digits, including at least two
+// guard digits. Setting the last bit cannot carry into another digit.
+// Exact results use the shortest fractional part, retaining integer zeros.
+fn to_decimal(m: u128, e: i64, negative: bool) -> (u128, i32, bool) {
+    if m == 0 { return (0, 0, negative); }
+    let b = leading(m);
+    let exp = e + b;
+    let mut q = ((exp * 80_807_124) >> 28) - 35;
+    let mut c = scaled(m << (127 - b), -q, exp + log2_ten(-q));
+    while q <= -8 && c % 100_000_000 == 0 {
+        c /= 100_000_000;
+        q += 8;
+    }
+    while q < 0 && c % 10 == 0 {
+        c /= 10;
+        q += 1;
+    }
+    (c, q as i32, negative)
+}

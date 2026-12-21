@@ -1,14 +1,23 @@
+#![allow(dead_code)]
 // This Rust test compiles the very same source that rattlec builds for Solana.
 #[path = "float.rt"]
 mod float;
 use float::{f32 as single, f64 as double};
 
 fn bits32(x: f32) -> u32 {
-    if x.is_nan() { single::NAN } else { x.to_bits() }
+    if x.is_nan() {
+        single::NAN
+    } else {
+        x.to_bits()
+    }
 }
 
 fn bits64(x: f64) -> u64 {
-    if x.is_nan() { double::NAN } else { x.to_bits() }
+    if x.is_nan() {
+        double::NAN
+    } else {
+        x.to_bits()
+    }
 }
 
 // Check the arithmetic and comparisons at each width against the host FPU.
@@ -16,17 +25,25 @@ macro_rules! check_ops {
     ($soft:ident, $bits:ident, $x:ident, $y:ident, $a:ident, $b:ident) => {{
         let expected = [$x + $y, $x - $y, $x * $y, $x / $y, $x.sqrt()].map($bits);
         let actual = [
-            $soft::add($a, $b), $soft::sub($a, $b), $soft::mul($a, $b),
-            $soft::div($a, $b), $soft::sqrt($a),
+            $soft::add($a, $b),
+            $soft::sub($a, $b),
+            $soft::mul($a, $b),
+            $soft::div($a, $b),
+            $soft::sqrt($a),
         ];
         assert_eq!(actual, expected, "inputs {:x}, {:x}", $a, $b);
         assert_eq!(
             [
-                $soft::eq($a, $b), $soft::lt($a, $b), $soft::le($a, $b),
-                $soft::is_finite($a), $soft::is_nan($a),
+                $soft::eq($a, $b),
+                $soft::lt($a, $b),
+                $soft::le($a, $b),
+                $soft::is_finite($a),
+                $soft::is_nan($a),
             ],
             [$x == $y, $x < $y, $x <= $y, $x.is_finite(), $x.is_nan()],
-            "inputs {:x}, {:x}", $a, $b
+            "inputs {:x}, {:x}",
+            $a,
+            $b
         );
     }};
 }
@@ -63,7 +80,10 @@ fn main() {
     assert_eq!(double::sub(double::ONE, double::ONE), double::ZERO);
     // These all round to one in single precision. In double precision,
     // 1 + 2^-52 is exactly the next representable value.
-    assert_eq!(double::add(double::ONE, 0x3cb0_0000_0000_0000), double::ONE + 1);
+    assert_eq!(
+        double::add(double::ONE, 0x3cb0_0000_0000_0000),
+        double::ONE + 1
+    );
     assert_eq!(single::from_f64(double::ONE + 1), single::ONE);
     let mut word = 0xc0ff_ee00_dead_beefu64;
     let mut next = || {

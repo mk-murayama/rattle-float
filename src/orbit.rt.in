@@ -1,0 +1,22 @@
+// Rotate by 1.5 degrees, tilt with cos = 0.6 and sin = 0.8, then
+// project with focal length 4. Check a disk at (0.5, -0.65), r = 0.16.
+pub fn step_@F@(x: @T@, y: @T@) -> u64 {
+    let c = @COS@;
+    let s = @SIN@;
+    let u = @F@::sub(@F@::mul(c, x), @F@::mul(s, y));
+    let v = @F@::add(@F@::mul(s, x), @F@::mul(c, y));
+
+    let focal = @FOCAL@;
+    let depth = @F@::add(focal, @F@::mul(@Z@, v));
+    let scale = @F@::div(focal, depth);
+    let px = @F@::mul(u, scale);
+    let py = @F@::mul(@F@::mul(@Y@, v), scale);
+
+    let dx = @F@::sub(px, @CX@);
+    let dy = @F@::sub(py, @CY@);
+    let r = @RADIUS@;
+    let d2 = @F@::add(@F@::mul(dx, dx), @F@::mul(dy, dy));
+    let hit = @F@::le(d2, @F@::mul(r, r));
+    @LOG@
+    0
+}

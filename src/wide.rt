@@ -1,0 +1,385 @@
+// The exact binary128 product has up to 226 bits. Keep 113 plus GRS.
+// Smaller significands fit in a single 64 x 64 -> 128 product.
+fn product(x: u128, y: u128, f: i64) -> u128 {
+    if f == 112 {
+        let (hi, lo) = full_product(x, y);
+        return (hi << 19) | shift_jam(lo, 109);
+    }
+    let p = x as u64 as u128 * y as u64 as u128;
+    if f == 2 { return p << 1; }
+    shift_jam(p, f - 3)
+}
+
+// Generate k quotient bits with one 128/64 division. Drop s low
+// divisor bits for a trial quotient. Since high >= 2^k and rem < y,
+// the trial can exceed the true quotient by at most one. The test
+// below restores the exact remainder without ever shifting rem by k.
+fn divide_digit(rem: u128, y: u128, k: i64, s: i64) -> (u64, u128) {
+    let high = (y >> s) as u64;
+    let low = (y & ((1u128 << s) - 1)) as u64;
+    let n = rem << (k - s);
+    let q = (n / high as u128) as u64;
+    let upper = (n - q as u128 * high as u128) << s;
+    let lower = q as u128 * low as u128;
+    if upper < lower { return (q - 1, (upper + y) - lower); }
+    (q, upper - lower)
+}
+
+// y <= x < 2y. The two blocks have 58+57 bits for binary128 or
+// 33+33 bits for x87. The leading one is already known.
+fn quotient(x: u128, y: u128, f: i64) -> u128 {
+    let first = (f + 4) >> 1;
+    let second = f + 3 - first;
+    let split = f - first;
+    let (a, r) = divide_digit(x - y, y, first, split);
+    let (b, last) = divide_digit(r, y, second, split);
+    let q = ((1u128 << first) | a as u128) << second;
+    q | b as u128 | (last != 0) as u128
+}
+
+// The radicand is H*B^2 + J*B + K where B=2^k and tail stores J and K.
+// First find a=floor(sqrt(H)) with a 64-bit root. For the lower block
+// try b=floor(((H-a^2)*B + J)/(2a)).
+// The omitted b^2 can overestimate the root by only one: a >= B/2
+// and b <= B. Compare b^2 with the exact remainder before rounding.
+fn root_blocks(h: u128, tail: u128, k: i64, upper: i64) -> u128 {
+    let mut a = 1u64 << upper;
+    loop {
+        let next = (a + (h / a as u128) as u64) >> 1;
+        if next >= a { break; }
+        a = next;
+    }
+    let mask = (1u128 << k) - 1;
+    let n = ((h - a as u128 * a as u128) << k) | ((tail >> k) & mask);
+    let d = a << 1;
+    let b = (n / d as u128) as u64;
+    let left = ((n - b as u128 * d as u128) << k) | (tail & mask);
+    let square = b as u128 * b as u128;
+    let candidate = ((a as u128) << k) + b as u128;
+    if left < square { return (candidate - 1) | 1; }
+    candidate | (left != square) as u128
+}
+
+fn root(m: u128, odd: i64, f: i64) -> u128 {
+    let k = (f + 4) >> 1;
+    let h = m << (2 + (f & 1) + odd);
+    root_blocks(h, 0, k, f + 4 - k)
+}
+
+// For a ratio of u64 inputs, remainders fit in 64 bits. Each shift
+// therefore extracts up to 64 more quotient bits with no loss.
+fn digits(x: u128, y: u128, mut bits: i64) -> u128 {
+    let mut rem = x - y;
+    let mut q = 1u128;
+    while bits > 0 {
+        let take = bits.min(64);
+        let n = rem << take;
+        let digit = (n / y as u64 as u128) as u64;
+        rem = n - digit as u128 * y as u64 as u128;
+        q = (q << take) | digit as u128;
+        bits -= take;
+    }
+    q | (rem != 0) as u128
+}
+
+// A ratio of two integers avoids the two preliminary rounding steps
+// that would be introduced by converting each operand separately.
+pub fn ratio(x: u64, y: u64, negative: bool, f: i64, mode: u8) -> (u128, u8) {
+    if mode > rounding::NEAREST_AWAY { return invalid(f); }
+    let (mask, _) = layout(f);
+    let sign = if negative { mask } else { 0 };
+    if y == 0 {
+        if x == 0 { return invalid(f); }
+        return (sign | (mask - (1u128 << f)), flags::DIV_BY_ZERO);
+    }
+    if x == 0 { return (sign, 0); }
+    let (mx, ex) = normalize(x as u128, 63, 1u128 << 63);
+    let (my, ey) = normalize(y as u128, 63, 1u128 << 63);
+    let extra = (mx < my) as i64;
+    let m = digits(mx << extra, my, f + 3);
+    pack(sign, m, ex - ey - extra, f, mode)
+}
+
+// Change only the binary exponent. Widen the signed adjustment first
+// so i32::MIN and i32::MAX are valid inputs.
+pub fn scale(x: u128, n: i32, f: i64, mode: u8) -> (u128, u8) {
+    if mode > rounding::NEAREST_AWAY { return invalid(f); }
+    let (mask, bias) = layout(f);
+    let mag = x & !mask;
+    let inf = mask - (1u128 << f);
+    if mag > inf { return propagate(mag, 0, inf, f); }
+    if mag == 0 || mag == inf { return (x, 0); }
+    let (m, e) = unpack(mag, f, bias);
+    pack(x & mask, m << 3, e + n as i64, f, mode)
+}
+
+pub fn integral(x: u128, f: i64, mode: u8) -> (u128, u8) {
+    if mode > rounding::NEAREST_AWAY { return invalid(f); }
+    let (mask, bias) = layout(f);
+    let mag = x & !mask;
+    let sign = x & mask;
+    let inf = mask - (1u128 << f);
+    if mag > inf { return propagate(mag, 0, inf, f); }
+    let e = (mag >> f) as i64 - bias;
+    if mag == 0 || e >= f { return (x, 0); }
+    let one = (bias as u128) << f;
+    let mut base = 0u128;
+    let mut step = one;
+    let mut rem = mag;
+    let mut half = ((bias - 1) as u128) << f;
+    let mut odd = false;
+    if e >= 0 {
+        step = 1u128 << (f - e);
+        half = step >> 1;
+        rem = mag & (step - 1);
+        if rem == 0 { return (x, 0); }
+        base = mag - rem;
+        odd = e == 0 || base & step != 0;
+    }
+    let tail = if rem == half { 4u8 } else if rem < half { 1u8 } else { 5u8 };
+    if increment(mode, sign != 0, odd, tail) { base += step; }
+    (sign | base, flags::INEXACT)
+}
+
+// Shift the smaller of two 256-bit magnitudes for a fused operation.
+fn align(hi: u128, lo: u128, gap: i64) -> (u128, u128) {
+    if gap == 0 { return (hi, lo); }
+    if gap >= 128 { return (0, shift_jam(hi, gap - 128) | (lo != 0) as u128); }
+    (hi >> gap, (hi << (128 - gap)) | shift_jam(lo, gap))
+}
+
+// Exact product and addend have their leading bit at position 254.
+// The top bit is reserved for carry. Gaps of zero or one retain every
+// bit, including the low half exposed by near-perfect cancellation.
+fn combine(mut ph: u128, mut pl: u128, mut ep: i64, mut sign: u128,
+    z: u128, ez: i64, zs: u128, f: i64, mode: u8) -> (u128, u8) {
+    let zh = z << (126 - f);
+    let add = sign == zs;
+    let (sh, sl) = if ep < ez || (ep == ez && ph < zh) {
+        let shifted = align(ph, pl, ez - ep);
+        ph = zh;
+        pl = 0;
+        ep = ez;
+        sign = zs;
+        shifted
+    } else {
+        align(zh, 0, ep - ez)
+    };
+    if add {
+        let sum = pl.wrapping_add(sl);
+        ph = ph + sh + (sum < pl) as u128;
+        pl = sum;
+    } else {
+        ph = ph - sh - (pl < sl) as u128;
+        pl = pl.wrapping_sub(sl);
+        if ph == 0 {
+            if pl == 0 {
+                let (mask, _) = layout(f);
+                return (if mode == rounding::DOWN { mask } else { 0 }, 0);
+            }
+            ph = pl;
+            pl = 0;
+            ep -= 128;
+        }
+        while ph < 1u128 << 126 {
+            let k = if ph < 1u128 << 110 { 16i64 } else { 1i64 };
+            ph = (ph << k) | (pl >> (128 - k));
+            pl <<= k;
+            ep -= k;
+        }
+    }
+    let m = shift_jam(ph, 123 - f) | (pl != 0) as u128;
+    pack(sign, m, ep, f, mode)
+}
+
+pub fn fused(a: u128, b: u128, c: u128, f: i64, mode: u8) -> (u128, u8) {
+    if mode > rounding::NEAREST_AWAY { return invalid(f); }
+    let (mask, bias) = layout(f);
+    let inf = mask - (1u128 << f);
+    let sign = (a ^ b) & mask;
+    let x = a & !mask;
+    let y = b & !mask;
+    let z = c & !mask;
+    if (x == 0 && y == inf) || (x == inf && y == 0) { return invalid(f); }
+    if x > inf || y > inf || z > inf {
+        let (n, first) = propagate(x, y, inf, f);
+        let (_, last) = propagate(z, 0, inf, f);
+        return (n, first | last);
+    }
+    if x == inf || y == inf {
+        if z == inf && sign != c & mask { return invalid(f); }
+        return (sign | inf, 0);
+    }
+    if z == inf { return (c, 0); }
+    if x == 0 || y == 0 { return add(sign, c, f, mode); }
+    if z == 0 { return mul(a, b, f, mode); }
+
+    let (mx, ex) = unpack(x, f, bias);
+    let (my, ey) = unpack(y, f, bias);
+    let (mz, ez) = unpack(z, f, bias);
+    let (mut hi, mut lo) = full_product(mx << (127 - f), my << (127 - f));
+    let mut ep = ex + ey;
+    if hi >= 1u128 << 127 {
+        // Both factors had at least 15 low zero bits, so this shift is exact.
+        lo = (hi << 127) | (lo >> 1);
+        hi >>= 1;
+        ep += 1;
+    }
+    combine(hi, lo, ep, sign, mz, ez, c & mask, f, mode)
+}
+
+// Compute (a*b) mod d with at most 2*(f+2) significant bits in the
+// product. The high limb is strictly below d because a,b < d.
+fn reduce_product(a: u128, b: u128, d: u128, f: i64) -> u128 {
+    let (mut r, mut lo) = full_product(a, b);
+    let mut left = 128i64;
+    while left != 0 {
+        let n = left.min(126 - f);
+        r = ((r << n) | (lo >> (128 - n))) % d;
+        lo <<= n;
+        left -= n;
+    }
+    r
+}
+
+// Compute (m * 2^gap) mod (2y). Keeping the extra quotient parity bit
+// distinguishes ties for IEEE remainder. Work is bounded even for the
+// largest exponent gaps in extended and quadruple precision.
+fn reduce(mut m: u128, mut gap: i64, d: u128, f: i64) -> u128 {
+    if f >= 63 && gap > 1024 {
+        let mut shift = 0i64;
+        while (gap >> shift) > f { shift += 1; }
+        let mut power = 1u128 << (gap >> shift);
+        while shift != 0 {
+            shift -= 1;
+            power = reduce_product(power, power, d, f);
+            if (gap >> shift) & 1 != 0 {
+                power <<= 1;
+                if power >= d { power -= d; }
+            }
+        }
+        return reduce_product(m, power, d, f);
+    }
+    while gap > 0 && m != 0 {
+        let take = gap.min(126 - f);
+        m = (m << take) % d;
+        gap -= take;
+    }
+    m
+}
+
+pub fn residue(a: u128, b: u128, f: i64, nearest: bool) -> (u128, u8) {
+    let (mask, bias) = layout(f);
+    let inf = mask - (1u128 << f);
+    let x = a & !mask;
+    let y = b & !mask;
+    let sign = a & mask;
+    if x > inf || y > inf { return propagate(x, y, inf, f); }
+    if x == inf || y == 0 { return invalid(f); }
+    if x == 0 || y == inf { return (a, 0); }
+    let (mx, ex) = unpack(x, f, bias);
+    let (my, ey) = unpack(y, f, bias);
+    if ex < ey {
+        if !nearest || ex + 1 < ey || mx <= my { return (a, 0); }
+        return pack(sign ^ mask, ((my << 1) - mx) << 3, ex, f, 0);
+    }
+    let r2 = reduce(mx, ex - ey, my << 1, f);
+    let odd = r2 >= my;
+    let r = if odd { r2 - my } else { r2 };
+    if nearest && (r * 2 > my || (r * 2 == my && odd)) {
+        return pack(sign ^ mask, (my - r) << 3, ey, f, 0);
+    }
+    pack(sign, r << 3, ey, f, 0)
+}
+
+// One quotient block for a full-width ratio. y is normalized with its
+// most significant bit set. In base 2^64, split rem * 2^k into n and
+// a low word. q is exact or one too high, just as in divide_digit.
+fn ratio_digit(rem: u128, y: u128, k: i64) -> (u64, u128) {
+    let high = (y >> 64) as u64;
+    let n = rem >> (64 - k);
+    let q = (n / high as u128) as u64;
+    let upper = ((n - q as u128 * high as u128) << 64) | ((rem as u64) << k) as u128;
+    let lower = q as u128 * y as u64 as u128;
+    if upper < lower { return (q - 1, y - (lower - upper)); }
+    (q, upper - lower)
+}
+
+pub fn ratio128(x: u128, y: u128, negative: bool, f: i64, mode: u8) -> (u128, u8) {
+    if mode > rounding::NEAREST_AWAY { return invalid(f); }
+    let (mask, _) = layout(f);
+    let sign = if negative { mask } else { 0 };
+    if y == 0 {
+        if x == 0 { return invalid(f); }
+        return (sign | (mask - (1u128 << f)), flags::DIV_BY_ZERO);
+    }
+    if x == 0 { return (sign, 0); }
+    let (mx, ex) = normalize(x, 127, 1u128 << 127);
+    let (my, ey) = normalize(y, 127, 1u128 << 127);
+    let extra = (mx < my) as i64;
+    let rem = if mx < my { mx - (my - mx) } else { mx - my };
+    let first = (f + 3).min(63);
+    let (hi, r) = ratio_digit(rem, my, first);
+    let mut q = (1u128 << first) | hi as u128;
+    let mut sticky = r != 0;
+    if f + 3 > first {
+        let left = f + 3 - first;
+        let (lo, last) = ratio_digit(r, my, left);
+        q = (q << left) | lo as u128;
+        sticky = last != 0;
+    }
+    pack(sign, q | sticky as u128, ex - ey - extra, f, mode)
+}
+
+// The normalized fraction is in [0.5, 1) in magnitude, including for
+// subnormal inputs. Scaling by the returned exponent recovers the input.
+pub fn split(x: u128, f: i64) -> (u128, i32) {
+    let (mask, bias) = layout(f);
+    let mag = x & !mask;
+    let inf = mask - (1u128 << f);
+    if mag > inf { return (nan(f), 0); }
+    if mag == 0 || mag == inf { return (x, 0); }
+    let (m, e) = unpack(mag, f, bias);
+    ((x & mask) | ((((bias - 2) as u128) << f) + m), (e + 1) as i32)
+}
+
+// Shift right without jamming. When gap > 0, a fractional remainder of
+// the smaller square is tracked separately from the integer radicand.
+fn lower_square(m: u128, gap: i64) -> (u128, u128) {
+    let (hi, lo) = full_product(m, m);
+    if gap == 0 { return (hi, lo); }
+    let n = gap << 1;
+    if n >= 128 { return (0, hi >> (n - 128)); }
+    (hi >> n, (hi << (128 - n)) | (lo >> n))
+}
+
+// Compute sqrt(a*a+b*b) with a single rounding. The larger magnitude
+// sets the scale. The sum of squares has at most 233 significant bits.
+pub fn hypot(a: u128, b: u128, f: i64, mode: u8) -> (u128, u8) {
+    if mode > rounding::NEAREST_AWAY { return invalid(f); }
+    let (mask, bias) = layout(f);
+    let inf = mask - (1u128 << f);
+    let x = (a & !mask).max(b & !mask);
+    let y = (a & !mask).min(b & !mask);
+    if x > inf {
+        let (n, status) = propagate(x, y, inf, f);
+        if status == 0 && y == inf { return (inf, 0); }
+        return (n, status);
+    }
+    if x == inf || y == 0 { return (x, 0); }
+    let (mx, ex) = unpack(x, f, bias);
+    let (my, ey) = unpack(y, f, bias);
+    let gap = ex - ey;
+    let left = mx << 3;
+    if gap > f + 3 { return pack(0, left | 1, ex, f, mode); }
+    let right = my << 3;
+    let sticky = ((right >> gap) << gap) != right;
+    let (xh, xl) = full_product(left, left);
+    let (yh, yl) = lower_square(right, gap);
+    let lo = xl.wrapping_add(yl);
+    let hi = xh + yh + (lo < xl) as u128;
+    let k = (f + 4) >> 1;
+    let h = (hi << (128 - 2 * k)) | (lo >> (2 * k));
+    let m = root_blocks(h, lo, k, f + 5 - k);
+    pack(0, m | sticky as u128, ex, f, mode)
+}

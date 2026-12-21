@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
-  <title>Rattle Float · LiteSVM</title>
+  <title>Rattle Float · Precision lab</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -21,101 +21,193 @@
       Rattle Float
     </div>
     <div class="meta">Solana <span>/</span> sBPF v3</div>
+    <nav>
+      <a href="#lab" id="lab-link" aria-current="page">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/><path d="M5 3v4m9 1v4m-6 1v4" stroke-width="3"/></svg>
+        <span data-en="Precision lab">精度比較</span>
+      </a>
+      <a href="#orbit" id="orbit-link">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><ellipse cx="10" cy="10" rx="9" ry="5" transform="rotate(-36 10 10)"/><circle cx="10" cy="10" r="1.4"/></svg>
+        <span data-en="VM orbit">軌道再生</span>
+      </a>
+    </nav>
     <button id="lang" type="button">English</button>
   </header>
   <main>
-    <h1 data-en="Orbit playback">軌道シミュレーション</h1>
-    <p class="intro" data-en="Replay 240 frames of rotation, perspective projection and collision tests recorded in LiteSVM.">回転・透視投影・衝突判定を LiteSVM で計算した、240 フレームの記録を再生します。</p>
-    <div class="layout">
-      <section class="player">
-        <div class="plot">
-          <div class="legend">
-            <span><i></i><span data-en="Projected point">投影点</span></span>
-            <span><i></i><span data-en="Target disk">判定円</span></span>
-            <b>XY</b>
+    <div id="lab-panel">
+      <h1 data-en="Compare floating-point precision">浮動小数点の精度比較</h1>
+      <p class="intro" data-en="Compare 8 binary and 3 decimal formats. Select a row to inspect the bits and copy a Rattle literal.">二進 8 形式と十進 3 形式の丸め結果を比較できます。行を選ぶとビット列を確認して Rattle の定数をコピーできます。</p>
+      <div class="layout">
+        <section class="comparison">
+          <div class="form">
+            <label for="decimal"><span data-en="Decimal input">十進数</span>
+              <input type="text" id="decimal" value="0.1" spellcheck="false" autocomplete="off" aria-describedby="error" autocapitalize="none">
+            </label>
+            <label for="rounding"><span data-en="Rounding mode">丸めモード</span>
+              <select id="rounding">
+                <option value="0" data-en="Nearest, ties to even">最近接・偶数丸め</option>
+                <option value="1" data-en="Toward zero">ゼロ方向</option>
+                <option value="2" data-en="Toward −∞">負の無限大方向</option>
+                <option value="3" data-en="Toward +∞">正の無限大方向</option>
+                <option value="4" data-en="Nearest, ties away">最近接・中間はゼロから遠く</option>
+              </select>
+            </label>
+            <div class="examples">
+              <span data-en="Try">入力例</span>
+              <button data-sample="0.1">0.1</button>
+              <button data-step="52">1 + 2⁻⁵²</button>
+              <button data-step="112">1 + 2⁻¹¹²</button>
+              <button data-sample="9007199254740993">2⁵³ + 1</button>
+              <button data-sample="1e-4932">1e−4932</button>
+            </div>
+            <p id="error" role="alert" hidden data-en="Use a decimal, for example −0.125 or 1e−12. Enter at most 20,000 characters.">−0.125 や 1e−12 のように、20,000 文字以内の十進数を入力してください。</p>
           </div>
-          <svg id="chart" viewBox="0 0 720 450" aria-label="XY" role="img">
-            <defs>
-              <pattern id="grid" patternUnits="userSpaceOnUse" width="65" height="65" x="360" y="192">
-                <path d="M65 0H0V65" fill="none" stroke="#263751" stroke-width="1.3"/>
-              </pattern>
-              <radialGradient id="halo">
-                <stop stop-color="#5ff5cf" stop-opacity=".5"/>
-                <stop offset="1" stop-color="#5ff5cf" stop-opacity="0"/>
-              </radialGradient>
-              <pattern id="stripes" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(40)">
-                <path d="M0 0V7" stroke="#ffb86b" stroke-opacity=".35" stroke-width="3"/>
-              </pattern>
-            </defs>
-            <rect width="720" height="450" fill="url(#grid)"/>
-            <path d="M0 192H720 M360 0V450" stroke="#47617b" stroke-width="1.3"/>
-            <g class="ticks">
-              <text x="230" y="216">−0.5</text><text x="490" y="216">0.5</text>
-              <text x="344" y="216">0</text><text x="331" y="88">0.5</text>
-              <text x="328" y="327">−0.5</text><text x="690" y="182">X</text><text x="376" y="24">Y</text>
-            </g>
-            <path id="track" fill="none" stroke="#648ba0" stroke-width="2.2"/>
-            <g id="marks" fill="#9abcca"></g>
-            <g id="disk" transform="translate(490 361)">
-              <circle r="41.6" fill="url(#stripes)" stroke="#ffb86b" stroke-width="2"/>
-              <path d="M-6 0H6 M0 -6V6" stroke="#ffb86b" stroke-width="2"/>
-            </g>
-            <g id="tail" stroke="#5ff5cf" stroke-width="4" stroke-linecap="round"></g>
-            <g id="point">
-              <circle r="37" fill="url(#halo)"/>
-              <circle r="14" fill="none" stroke="#5ff5cf" stroke-opacity=".7"/>
-              <circle r="7" fill="#5ff5cf" stroke="white" stroke-width="2.5"/>
-            </g>
-          </svg>
-        </div>
-        <div class="controls">
-          <input id="seek" type="range" min="1" max="240" value="1" aria-label="Frame">
-          <div class="buttons">
-            <button id="prev" aria-label="Previous frame"><svg viewBox="0 0 24 24"><path d="M5 5h2v14H5zm14 0L8 12l11 7z"/></svg></button>
-            <button id="play" aria-label="Play"><svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg></button>
-            <button id="next" aria-label="Next frame"><svg viewBox="0 0 24 24"><path d="M17 5h2v14h-2zM5 5v14l11-7z"/></svg></button>
-            <div class="counter"><b id="frame"></b> / 240</div>
-            <select id="speed" aria-label="Playback speed">
-              <option value="0.25">0.25×</option><option value="0.5">0.5×</option>
-              <option value="1" selected>1×</option><option value="2">2×</option>
-            </select>
+          <div class="row headings">
+            <span data-en="Format">形式</span><span data-en="Precision">有効桁</span>
+            <span data-en="Stored value">丸め後の値</span><span data-en="Result">結果</span>
           </div>
-        </div>
-      </section>
-      <section class="inspector">
-        <div class="heading">
-          <h2 data-en="Coordinates">投影座標</h2>
-          <div class="modes">
-            <button id="f32" aria-pressed="false">f32</button>
-            <button id="f64" aria-pressed="true">f64</button>
+          <div id="rows"></div>
+        </section>
+        <section class="details">
+          <div class="encoding">
+            <div class="heading"><div class="format-name"><h2 id="chosen"></h2><span id="format-label"></span></div><span id="kind"></span></div>
+            <div id="lab-bits" class="bits" aria-hidden="true"></div>
+            <div class="key">
+              <span data-en="Sign">符号</span><span class="exp-key"></span><span class="frac-key"></span>
+              <span class="explicit" data-en="Integer bit" hidden>整数部</span>
+            </div>
+            <div class="delta"><span data-en="Stored value − input">格納値 − 入力値</span><output id="difference"></output></div>
           </div>
-        </div>
-        <div class="axis">
-          <div><b>X</b><output id="x"></output></div><code id="xhex"></code>
-          <div class="bits" id="xbits" aria-hidden="true"></div>
-        </div>
-        <div class="axis">
-          <div><b>Y</b><output id="y"></output></div><code id="yhex"></code>
-          <div class="bits" id="ybits" aria-hidden="true"></div>
-        </div>
-        <div class="key">
-          <span data-en="Sign">符号</span><span data-en="Exponent">指数部</span><span data-en="Fraction">仮数部</span>
-        </div>
-        <hr>
-        <div class="stat"><span data-en="Compute units">消費 CU</span><strong id="cost"></strong></div>
-        <div class="stat"><span data-en="Collision test">衝突判定</span><b id="hit"></b></div>
-        <button id="jump">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="7.5"/><path d="M12 1v6m0 10v6M1 12h6m10 0h6"/></svg>
-          <span data-en="Jump to first contact">最初の衝突へ移動</span>
-        </button>
-      </section>
+          <div class="exports">
+            <div>
+              <div class="export-heading">
+                <h3 data-en="Rattle literal">Rattle の定数</h3>
+                <button data-copy="literal"><svg viewBox="0 0 18 18" aria-hidden="true"><rect x="6" y="6" width="10" height="10" rx="2"/><path d="M3 12H2V2h10v1"/></svg><span data-en="Copy">コピー</span></button>
+              </div>
+              <code id="literal"></code>
+            </div>
+            <div>
+              <div class="export-heading">
+                <h3 data-en="Bytes · little-endian">送信バイト列 · リトルエンディアン</h3>
+                <button data-copy="wire"><svg viewBox="0 0 18 18" aria-hidden="true"><rect x="6" y="6" width="10" height="10" rx="2"/><path d="M3 12H2V2h10v1"/></svg><span data-en="Copy">コピー</span></button>
+              </div>
+              <code id="wire"></code>
+            </div>
+            <details id="expansion">
+              <summary data-en="Exact decimal expansion">格納値の正確な十進表記</summary>
+              <code id="exact" tabindex="0"></code>
+              <button data-copy="exact"><svg viewBox="0 0 18 18" aria-hidden="true"><rect x="6" y="6" width="10" height="10" rx="2"/><path d="M3 12H2V2h10v1"/></svg><span data-en="Copy">コピー</span></button>
+            </details>
+            <div>
+              <div class="export-heading"><h3 data-en="Exception flags">例外フラグ</h3><strong id="status"></strong></div>
+              <p id="reason"></p>
+            </div>
+          </div>
+          <div class="sr-only" role="status" id="message"></div>
+        </section>
+      </div>
+      <footer>
+        <small data-en="Binary values use enough decimal digits to round-trip under nearest-even. Errors use up to six significant digits.">二進形式の値は、最近接・偶数丸めで同じビット列に戻る桁数で表示します。誤差は有効数字 6 桁まで表示します。</small>
+        <span>BigInt &nbsp; / &nbsp; <span data-en="Offline">オフライン</span></span>
+      </footer>
     </div>
-    <footer>
-      <small data-en="A hit occurs when the point is inside or on the disk. Center (0.50, −0.65) · radius 0.16">点が円の内側または円周上にあると衝突です。中心 (0.50, −0.65) ・ 半径 0.16</small>
-      <span>rattlec 0.4.0 &nbsp; / &nbsp; LiteSVM</span>
-    </footer>
+    <div id="orbit-panel" hidden>
+      <h1 data-en="Orbit playback">軌道シミュレーション</h1>
+      <p class="intro" data-en="Replay 240 frames of rotation, perspective projection and collision tests recorded in LiteSVM.">回転・透視投影・衝突判定を LiteSVM で計算した、240 フレームの記録を再生します。</p>
+      <div class="layout">
+        <section class="player">
+          <div class="plot">
+            <div class="legend">
+              <span><i></i><span data-en="Projected point">投影点</span></span>
+              <span><i></i><span data-en="Target disk">判定円</span></span>
+              <span id="guide"><i></i>f64</span><b>XY</b>
+            </div>
+            <svg id="chart" viewBox="0 0 720 450" aria-label="XY" role="img">
+              <defs>
+                <pattern id="grid" patternUnits="userSpaceOnUse" width="65" height="65" x="360" y="192">
+                  <path d="M65 0H0V65" fill="none" stroke="#263751" stroke-width="1.3"/>
+                </pattern>
+                <radialGradient id="halo">
+                  <stop stop-color="#5ff5cf" stop-opacity=".5"/>
+                  <stop offset="1" stop-color="#5ff5cf" stop-opacity="0"/>
+                </radialGradient>
+                <pattern id="stripes" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(40)">
+                  <path d="M0 0V7" stroke="#ffb86b" stroke-opacity=".35" stroke-width="3"/>
+                </pattern>
+              </defs>
+              <rect width="720" height="450" fill="url(#grid)"/>
+              <path d="M0 192H720 M360 0V450" stroke="#47617b" stroke-width="1.3"/>
+              <g class="ticks">
+                <text x="230" y="216">−0.5</text><text x="490" y="216">0.5</text>
+                <text x="344" y="216">0</text><text x="331" y="88">0.5</text>
+                <text x="328" y="327">−0.5</text><text x="690" y="182">X</text><text x="376" y="24">Y</text>
+              </g>
+              <path id="baseline" fill="none" stroke="#7792b3" stroke-dasharray="7 6" stroke-width="1.8"/>
+              <path id="track" fill="none" stroke="#71aec1" stroke-width="2.2"/>
+              <g id="marks" fill="#9abcca"></g>
+              <g id="disk" transform="translate(490 361)">
+                <circle r="41.6" fill="url(#stripes)" stroke="#ffb86b" stroke-width="2"/>
+                <path d="M-6 0H6 M0 -6V6" stroke="#ffb86b" stroke-width="2"/>
+              </g>
+              <g id="tail" stroke="#5ff5cf" stroke-width="4" stroke-linecap="round"></g>
+              <g id="point">
+                <circle r="37" fill="url(#halo)"/>
+                <circle r="14" fill="none" stroke="#5ff5cf" stroke-opacity=".7"/>
+                <circle r="7" fill="#5ff5cf" stroke="white" stroke-width="2.5"/>
+              </g>
+            </svg>
+          </div>
+          <div class="controls">
+            <input id="seek" type="range" min="1" max="240" value="1" aria-label="Frame">
+            <div class="buttons">
+              <button id="prev" aria-label="Previous frame"><svg viewBox="0 0 24 24"><path d="M5 5h2v14H5zm14 0L8 12l11 7z"/></svg></button>
+              <button id="play" aria-label="Play"><svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg></button>
+              <button id="next" aria-label="Next frame"><svg viewBox="0 0 24 24"><path d="M17 5h2v14h-2zM5 5v14l11-7z"/></svg></button>
+              <div class="counter"><b id="frame"></b> / 240</div>
+              <select id="speed" aria-label="Playback speed">
+                <option value="0.25">0.25×</option><option value="0.5">0.5×</option>
+                <option value="1" selected>1×</option><option value="2">2×</option>
+              </select>
+            </div>
+          </div>
+        </section>
+        <section class="inspector">
+          <div class="heading">
+            <h2 data-en="Coordinates">投影座標</h2>
+            <select id="precision" aria-label="Format"></select>
+          </div>
+          <div class="axis">
+            <div><b>X</b><output id="x"></output></div><code id="xhex"></code>
+            <div class="bits" id="xbits" aria-hidden="true"></div>
+          </div>
+          <div class="axis">
+            <div><b>Y</b><output id="y"></output></div><code id="yhex"></code>
+            <div class="bits" id="ybits" aria-hidden="true"></div>
+          </div>
+          <div class="key">
+            <span data-en="Sign">符号</span><span class="exp-key"></span><span class="frac-key"></span>
+            <span class="explicit" data-en="Integer bit" hidden>整数部</span>
+          </div>
+          <hr>
+          <div class="stat"><span data-en="Compute units">消費 CU</span><strong id="cost"></strong></div>
+          <div class="stat"><span data-en="Collision test">衝突判定</span><b id="hit"></b></div>
+          <div class="stat"><span data-en="Contact frames">衝突フレーム数</span><strong id="hit-count"></strong></div>
+          <div class="stat"><span data-en="Drift after 240 steps">240 ステップ後のずれ</span><strong id="drift"></strong></div>
+          <button id="jump">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="7.5"/><path d="M12 1v6m0 10v6M1 12h6m10 0h6"/></svg>
+            <span id="jump-label"></span>
+          </button>
+        </section>
+      </div>
+      <footer>
+        <small data-en="Target center (0.50, −0.65), radius 0.16. Drift measures the distance from the start before projection.">判定円の中心は (0.50, −0.65)、半径は 0.16。ずれは、投影前の点が初期位置から離れた距離です。</small>
+        <span>rattlec 0.4.0 &nbsp; / &nbsp; LiteSVM</span>
+      </footer>
+    </div>
   </main>
+  <script src="float.js"></script>
   <script src="trace.js"></script>
   <script src="orbit.js"></script>
+  <script src="lab.js"></script>
 </body>
 </html>

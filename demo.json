@@ -253,6 +253,105 @@
       "args": [
         { "name": "x", "type": "u64" }
       ]
+    },
+    {
+      "name": "orbit16",
+      "discriminator": 32,
+      "accounts": [
+        { "name": "viewer", "signer": true, "writable": false }
+      ],
+      "args": [
+        { "name": "x", "type": "u16" },
+        { "name": "y", "type": "u16" }
+      ]
+    },
+    {
+      "name": "orbit_bf16",
+      "discriminator": 33,
+      "accounts": [
+        { "name": "viewer", "signer": true, "writable": false }
+      ],
+      "args": [
+        { "name": "x", "type": "u16" },
+        { "name": "y", "type": "u16" }
+      ]
+    },
+    {
+      "name": "orbit80",
+      "discriminator": 34,
+      "accounts": [
+        { "name": "viewer", "signer": true, "writable": false }
+      ],
+      "args": [
+        { "name": "x", "type": "u128" },
+        { "name": "y", "type": "u128" }
+      ]
+    },
+    {
+      "name": "orbit128",
+      "discriminator": 35,
+      "accounts": [
+        { "name": "viewer", "signer": true, "writable": false }
+      ],
+      "args": [
+        { "name": "x", "type": "u128" },
+        { "name": "y", "type": "u128" }
+      ]
+    },
+    {
+      "name": "orbit_e4m3fn",
+      "discriminator": 36,
+      "accounts": [
+        { "name": "viewer", "signer": true, "writable": false }
+      ],
+      "args": [
+        { "name": "x", "type": "u8" },
+        { "name": "y", "type": "u8" }
+      ]
+    },
+    {
+      "name": "orbit_e5m2",
+      "discriminator": 37,
+      "accounts": [
+        { "name": "viewer", "signer": true, "writable": false }
+      ],
+      "args": [
+        { "name": "x", "type": "u8" },
+        { "name": "y", "type": "u8" }
+      ]
+    },
+    {
+      "name": "orbit_d32",
+      "discriminator": 38,
+      "accounts": [
+        { "name": "viewer", "signer": true, "writable": false }
+      ],
+      "args": [
+        { "name": "x", "type": "u32" },
+        { "name": "y", "type": "u32" }
+      ]
+    },
+    {
+      "name": "orbit_d64",
+      "discriminator": 39,
+      "accounts": [
+        { "name": "viewer", "signer": true, "writable": false }
+      ],
+      "args": [
+        { "name": "x", "type": "u64" },
+        { "name": "y", "type": "u64" }
+      ]
+    },
+    {
+      "name": "orbit_d128",
+      "discriminator": 40,
+      "accounts": [
+        { "name": "viewer", "signer": true, "writable": false }
+      ],
+      "args": [
+        { "name": "x", "type": "u128" },
+        { "name": "y", "type": "u128" }
+      ]
     }
   ],
   "accounts": [],

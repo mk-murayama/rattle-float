@@ -1,87 +1,136 @@
 # Rattle Float
 
-**Single and double precision for Solana programs written in [Rattle](https://github.com/RattleSolana/rattlec).** Copy [float.rt](float.rt) into your project. The module implements binary32 and binary64 arithmetic with integer operations only. It has no external dependencies and uses no syscalls.
+**Integer-only floating point for [Rattle](https://github.com/RattleSolana/rattlec) and Solana Rust.** Choose from eight binary and three decimal formats. Convert directly in all 110 directions. The arithmetic uses no heap, floating-point instructions, system calls or external dependencies.
 
-[日本語](README.ja.md) · [Download ZIP](https://github.com/mk-murayama/rattle-float/archive/refs/heads/main.zip) · [Example](example.rt) · [API](#api) · [Verify](#verify)
+[日本語](README.ja.md) · [Download ZIP](https://github.com/mk-murayama/rattle-float/archive/refs/heads/main.zip) · [API](docs/API.md) · [Verification](docs/verification.md) · [MIT](LICENSE)
 
-## Try double precision
+## Choose a format
 
-What happens when you add 2⁻⁵² to 1? Double precision gives the next representable number above 1. Rounding it to single precision gives 1 again.
+- **`f64`** is a good starting point for geometry. It has the precision of JavaScript `Number` and a typical Python `float`. Try `f32` when storage is tight.
+- **`f128`** carries 113 significant bits, about 34 decimal digits. It preserves increments as small as 2⁻¹¹² at 1.
+- **`d64` and `d128`** represent `0.1` exactly. Pass a decimal string or an integer coefficient and a power of ten. Converting an existing `f64` preserves its earlier approximation.
+
+| Rattle module | Format | Storage | Precision | Smallest positive value |
+| --- | --- | --- | ---: | ---: |
+| `f128` | binary128 | `u128` | 113 bits | 2⁻¹⁶⁴⁹⁴ |
+| `f80` | x87 extended | low 80 bits of `u128` | 64 bits | 2⁻¹⁶⁴⁴⁵ |
+| `f64` | binary64 | `u64` | 53 bits | 2⁻¹⁰⁷⁴ |
+| `f32` | binary32 | `u32` | 24 bits | 2⁻¹⁴⁹ |
+| `f16` | binary16 | `u16` | 11 bits | 2⁻²⁴ |
+| `bf16` | bfloat16 | `u16` | 8 bits | 2⁻¹³³ |
+| `e4m3fn` | FP8 E4M3FN | `u8` | 4 bits | 2⁻⁹ |
+| `e5m2` | FP8 E5M2 | `u8` | 3 bits | 2⁻¹⁶ |
+| `d128` | decimal128 BID | `u128` | 34 digits | 10⁻⁶¹⁷⁶ |
+| `d64` | decimal64 BID | `u64` | 16 digits | 10⁻³⁹⁸ |
+| `d32` | decimal32 BID | `u32` | 7 digits | 10⁻¹⁰¹ |
+
+Each format represents every integer from −radixᵖ through +radixᵖ, where p is the precision in the table. Precision is finite. For example, `d128` rounds 1/3. Keep token balances in integer base units.
+
+## Start with Rattle
+
+Copy [float.rt](float.rt) for binary, [decimal.rt](decimal.rt) for decimal, or both next to your program. Rattle 0.4.0 stores the encodings in ordinary integers. Use `f64::add(a, b)` for a floating-point sum. The expression `a + b` adds the raw integer words.
 
 ```rust
 #![dialect(Rust)]
 mod float;
-use float::{f32, f64};
+mod decimal;
+use float::{f64, f128, rounding};
+use decimal::d64;
 
 fn entrypoint() -> u64 {
-    let step = f64::div(f64::ONE, f64::from_u64(1u64 << 52));
-    let next = f64::add(f64::ONE, step);
-    let rounded = f32::from_f64(next);
-    sol::log_u64(next, rounded as u64, 0, 0, 0);
+    let next = f128::add(f128::ONE, f128::EPSILON);
+    let (narrow, status) = f64::from_f128_round(next, rounding::NEAREST_EVEN);
+    let tenth = d64::from_parts(false, 1, -1);
+    let sum = d64::add(tenth, d64::from_ratio(2, 10));
+    sol::log_u64(next as u64, (next >> 64) as u64, narrow, status as u64, sum);
     0
 }
 ```
 
-Build with `rattlec build example.rt --strict -o example.so`. In LiteSVM the first two log words are `0x3ff0000000000001` (1.0000000000000002) and `0x3f800000` (1.0).
+The first two log words hold the low and high halves of 1 + 2⁻¹¹². Narrowing produces exactly 1 in `f64` and sets `INEXACT`. The last word holds the decimal value 0.3.
 
-| Module | Storage | Significand | Exact consecutive integers | Decimal digits for a round trip |
-| --- | --- | ---: | --- | ---: |
-| `f32` | `u32` | 24 bits | −2²⁴ through 2²⁴ | 9 |
-| `f64` | `u64` | 53 bits | −2⁵³ through 2⁵³ | 17 |
+To convert between binary and decimal on Solana, copy [radix.rt](radix.rt) alongside both modules and add `mod radix;`. For example, `radix::d64_to_f128(tenth)` converts the exact decimal tenth directly to binary128. Each conversion rounds once. Binary-only and decimal-only programs can omit this file.
 
-`f64` has the precision of JavaScript Number and the usual Python float. The two modules consume **IEEE 754 bit patterns**. Use `f64::from_i64(3)` for 3.0. Passing the raw integer `3` to `f64::add` instead means 3 × 2⁻¹⁰⁷⁴. Ordinary Rattle operators on the stored words still perform integer arithmetic.
+Build the [binary example](example.rt) with `float.rt` or the [combined example](precision.rt) with all three files. The latter also demonstrates how rounding twice through `f64` can change the final `f32` by one step.
 
-## Replay the same orbit at both precisions
-
-Download the ZIP, extract it and open [index.html](index.html) in a modern browser. Pause and switch precision to compare raw bits and compute units at the same frame. **Jump to first contact** goes to frame 192. Both runs detect contact through frame 201.
-
-[![Rattle Float showing the orbit, binary64 coordinates and compute units](preview.png)](index.html)
-
-[demo.rt](demo.rt) rotates a point by 1.5° per instruction using precomputed sine and cosine. It tilts the unit circle, applies perspective projection and checks whether the projected point lies in a disk. [test_vm.py](test_vm.py) submits the previous state to LiteSVM for every step. The browser replays the [recorded coordinates and results](trace.js) offline. No wallet, network, or deployment is needed for playback.
-
-| Observation over 240 steps | binary32 | binary64 |
-| --- | ---: | ---: |
-| Distance of the final unprojected state from (1, 0) | 2.63 × 10⁻⁶ | 3.70 × 10⁻¹⁵ |
-| Highest CU for a single orbit step | 5,713 | 6,318 |
-
-## API
-
-| Operation | Single precision | Double precision |
-| --- | --- | --- |
-| Constants | `ZERO`, `ONE`, `PI`, `INFINITY`, `NAN` | Same names |
-| Arithmetic | `add(a,b)`, `sub(a,b)`, `mul(a,b)`, `div(a,b)`, `sqrt(x)` | Same names |
-| Sign and classification | `neg(x)`, `abs(x)`, `is_finite(x)`, `is_nan(x)` | Same names |
-| Numeric comparisons | `eq(a,b)`, `lt(a,b)`, `le(a,b)` | Same names |
-| From integers | `from_i32(n)`, `from_u32(n)` | `from_i64(n)`, `from_u64(n)` |
-| To integers, returning `Option` | `to_i32(x)`, `to_u32(x)` | `to_i64(x)`, `to_u64(x)` |
-| Change precision | `f32::from_f64(x)` | `f64::from_f32(x)` |
-
-- Arithmetic rounds once to nearest, ties to even. Subnormals, signed zero and infinities are supported. Finite nonzero values divided by zero produce signed infinity. Invalid operations such as 0/0 and square root of a negative number produce a quiet NaN.
-- Arithmetic and precision changes canonicalize NaNs to `0x7fc00000` or `0x7ff8000000000000`. Sign operations preserve the payload. All three comparisons return false for NaN. Both zeros compare equal.
-- Integer output truncates toward zero. Non-finite values and out-of-range results return `None`. Unsigned conversions reject negative inputs except −0. The integer 2⁶⁴−1 rounds up to 2⁶⁴ in binary64, so converting it back to `u64` returns `None`.
-- This is an arithmetic subset of IEEE 754. It provides one rounding mode and no floating-point exception flags. Decimal fractions such as 0.1 are approximate. Keep exact token amounts in integer base units. Review your own compute budget and test before deployment. This project has no security audit.
-
-### Passing values from a client
-
-The [demo IDL](demo.json) uses little-endian integer fields. A client can write the float directly into the same bytes. For example, this JavaScript builds the data for `add64(0.1, 0.2)`.
-
-```js
-const data = new Uint8Array(17);
-data[0] = 16;
-const view = new DataView(data.buffer);
-view.setFloat64(1, 0.1, true);
-view.setFloat64(9, 0.2, true);
+```sh
+rattlec build example.rt --strict -o example.so
+rattlec build precision.rt --strict -o precision.so
 ```
 
-All demo instructions take a signing viewer. The first log word here is `0x3fd3333333333334` (0.30000000000000004). To decode a 64-bit log word, use `BigInt(hex)` and `DataView.setBigUint64`, then `getFloat64` with the same byte order. Converting the bit pattern to a JavaScript Number first can lose low bits.
+## Use the same code in Rust
 
-Tags 0–11 select single precision. Add 16 for double precision. In order they perform add, subtract, multiply, divide, square root, compare, signed input, signed output, orbit, unsigned input, unsigned output and precision change. Failed integer outputs return error 6000.
+The [`no_std` crate](lib.rs) re-exports the same generated modules. Add it to a Rust or Solana Rust project with Cargo.
+
+```sh
+cargo add rattle-float --git https://github.com/mk-murayama/rattle-float
+```
+
+```rust
+use rattle_float::{d64, flags, rounding};
+
+let price = d64::from_parts(false, 1005, -3);  // 1.005
+let (cents, status) = d64::quantize_round(price, -2, rounding::NEAREST_EVEN);
+assert_eq!(d64::coefficient(cents), Some(100));
+assert_eq!(d64::exponent(cents), Some(-2));    // 1.00
+assert_eq!(status, flags::INEXACT);
+
+let half = d64::from_parts(false, 5, -1);
+assert_eq!(rattle_float::radix::d64_to_f64(half), 0x3fe0_0000_0000_0000);
+```
+
+## Compare values and replay an orbit
+
+Extract the ZIP and open [index.html](index.html). If the browser blocks local files, run `python3 -m http.server 8000 --bind 127.0.0.1` in the extracted directory and visit `http://127.0.0.1:8000/`. **Precision lab** calculates locally with integers. Try `0.1`, `1 + 2⁻¹¹²` or `2⁵³ + 1`. Select a format to copy a Rattle literal, little-endian bytes or the complete decimal expansion. Use `python3 tools/standalone.py` to make a single offline HTML file.
+
+[![Precision lab comparing the same decimal input in eleven formats](preview.png)](index.html)
+
+**VM orbit** replays 240 steps per format. [demo.rt](demo.rt) rotates a point by 1.5° using precomputed sine and cosine, projects it into the XY plane and checks for contact with a disk. [test_vm.py](test_vm.py) feeds the VM output into the next instruction. The browser reads [recorded results](trace.js) without a wallet or an RPC connection.
+
+[![First contact at frame 192 in binary128](docs/orbit.png)](index.html#orbit)
+
+| Format | Drift after 240 steps | Contact frames | Peak CU per step |
+| --- | ---: | ---: | ---: |
+| `f16` | 5.94 × 10⁻² | 192–202 | 5,822 |
+| `bf16` | 7.84 × 10⁻² | 192–199 | 5,767 |
+| `f32` | 2.63 × 10⁻⁶ | 192–201 | 5,622 |
+| `f64` | 3.44 × 10⁻¹⁵ | 192–201 | 6,138 |
+| `f80` | 2.18 × 10⁻¹⁸ | 192–201 | 19,287 |
+| `f128` | 1.12 × 10⁻³² | 192–201 | 17,260 |
+| `d32` | 4.94 × 10⁻⁶ | 192–201 | 33,072 |
+| `d64` | 5.06 × 10⁻¹⁵ | 192–201 | 35,321 |
+| `d128` | 5.07 × 10⁻³³ | 192–201 | 56,122 |
+| `e4m3fn` | 0.5 | none | 6,904 |
+| `e5m2` | 0.25 | none | 5,522 |
+
+Drift is the distance of the final **unprojected** state from (1, 0). Both FP8 trajectories stall as the increments round away. CU values are the highest observed in this demo, including dispatch, account checks and logging. Measure your own program and inputs before deployment.
+
+## Client tools
+
+Use strings to avoid rounding the input to a native float. Both [Python](rattle_float.py) and [JavaScript](float.js) support all 110 directed conversions between distinct formats, including binary ↔ decimal.
+
+```sh
+python3 rattle_float.py all 0.1
+python3 rattle_float.py f128 -1e-4932 --round down
+python3 rattle_float.py f64 0x3fb999999999999a --exact
+python3 rattle_float.py d128 0x3fb999999999999a --from f64
+```
+
+```js
+const rf = require("./float.js");
+const {bits, flags} = rf.encode("0.1", "f128");
+const bytes = rf.wire(bits, "f128");
+console.log(rf.literal(bits, "f128"), flags);
+console.log(rf.decode(rf.fromWire(bytes, "f128"), "f128"));
+```
 
 ## Verify
 
-From a checkout with Git, Rust and Python 3.12 on Linux, install the pinned compiler and LiteSVM bindings.
-
 ```sh
+# Host tests with Rust, Python 3.12 and Node 22+
+./verify.sh --quick
+
+# Rattle and LiteSVM
 cargo install --locked --git https://github.com/RattleSolana/rattlec --rev eee9c6df9c64ac21383cff5d95dbcc9b195991e5 rattlec
 python3 -m venv .venv
 . .venv/bin/activate
@@ -89,14 +138,6 @@ python -m pip install -r requirements.txt
 ./verify.sh
 ```
 
-1. [Native tests](test_native.rs) compile the same `float.rt` as Rust. They compare 10 million deterministic input pairs per format against host `f32` and `f64`, with half the pairs restricted to zeros and subnormals.
-2. [VM tests](test_vm.py) run the compiled sBPF v3 programs. They check the example, 58,512 arithmetic, comparison and conversion cases, and all 480 orbit steps. The script also compares regenerated IDL and playback data byte for byte.
+See [verification and benchmarks](docs/verification.md) for the optional Cargo SBF build, exhaustive checks, browser tests and comparisons against Berkeley SoftFloat and GCC. Edit the kernels in [src/](src/) and run `python3 tools/generate.py` to regenerate the distributable modules.
 
-| Peak observed CU | Add | Subtract | Multiply | Divide | Square root |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| binary32 | 910 | 918 | 862 | 870 | 693 |
-| binary64 | 949 | 954 | 935 | 1,075 | 1,491 |
-
-Measurements include dispatch, account checks and logging in the demo on the pinned toolchain. These are sample maxima. Inputs, compiler version and calling program affect cost.
-
-[MIT](LICENSE) · [Report an issue](https://github.com/mk-murayama/rattle-float/issues)
+The [API reference](docs/API.md) describes rounding, exceptional values, supported IEEE 754 operations and wire conventions. This independent project has no security audit. [Report an issue](https://github.com/mk-murayama/rattle-float/issues).

@@ -1,0 +1,643 @@
+// IEEE decimal interchange values with the binary integer significand (BID)
+// encoding. Internally a finite magnitude is coefficient * 10^q. A special
+// gets a sentinel coefficient above every finite one. The sign is separate.
+const INF: u128 = 10_000_000_000_000_000_000_000_000_000_000_000;
+const QNAN: u128 = 10_000_000_000_000_000_000_000_000_000_000_001;
+const SNAN: u128 = 10_000_000_000_000_000_000_000_000_000_000_002;
+
+// Two base-10^36 limbs hold the full product of two 34-digit coefficients,
+// with four spare digits for alignment, subtraction and carry.
+const BASE: u128 = 1_000_000_000_000_000_000_000_000_000_000_000_000;
+const HALF_BASE: u128 = 1_000_000_000_000_000_000;
+
+fn layout(p: i64) -> (u128, i64, i64) {
+    if p == 7 { return (1u128 << 31, 23, 101); }
+    if p == 16 { return (1u128 << 63, 53, 398); }
+    (1u128 << 127, 113, 6176)
+}
+
+fn limit(p: i64) -> u128 {
+    if p == 7 { return 10_000_000; }
+    if p == 16 { return 10_000_000_000_000_000; }
+    INF
+}
+
+// 0 <= n <= 38. Large exponent gaps are handled before calling pow10.
+fn pow10(n: i64) -> u128 {
+    let mut x = 1u128;
+    if n & 32 != 0 { x = 100_000_000_000_000_000_000_000_000_000_000; }
+    if n & 16 != 0 { x *= 10_000_000_000_000_000; }
+    if n & 8 != 0 { x *= 100_000_000; }
+    if n & 4 != 0 { x *= 10_000; }
+    if n & 2 != 0 { x *= 100; }
+    if n & 1 != 0 { x *= 10; }
+    x
+}
+
+fn digits(mut x: u128) -> i64 {
+    let mut n = 1i64;
+    if x >= 100_000_000_000_000_000_000_000_000_000_000 {
+        x /= 100_000_000_000_000_000_000_000_000_000_000;
+        n += 32;
+    }
+    if x >= 10_000_000_000_000_000 { x /= 10_000_000_000_000_000; n += 16; }
+    let mut y = x as u64;
+    if y >= 100_000_000 { y /= 100_000_000; n += 8; }
+    if y >= 10_000 { y /= 10_000; n += 4; }
+    if y >= 100 { y /= 100; n += 2; }
+    n + (y >= 10) as i64
+}
+
+fn length(h: u128, l: u128) -> i64 {
+    if h == 0 { digits(l) } else { 36 + digits(h) }
+}
+
+fn unpack(x: u128, p: i64) -> (u128, i64, bool) {
+    let (mask, k, bias) = layout(p);
+    let mag = x & !mask;
+    let negative = x & mask != 0;
+    let steering = mask - (mask >> 2);
+    if mag < steering {
+        let c = mag & ((1u128 << k) - 1);
+        let q = (mag >> k) as i64 - bias;
+        return (if c < limit(p) { c } else { 0 }, q, negative);
+    }
+    if mag >= mask - (mask >> 4) {
+        if mag < mask - (mask >> 5) { return (INF, 0, negative); }
+        if mag < mask - (mask >> 6) { return (QNAN, 0, negative); }
+        return (SNAN, 0, negative);
+    }
+    // The large-coefficient form restores a leading binary 100.
+    // All noncanonical finite coefficients represent zero at the same q.
+    let c = (1u128 << k) | (mag & ((1u128 << (k - 2)) - 1));
+    let q = ((mag ^ steering) >> (k - 2)) as i64 - bias;
+    (if c < limit(p) { c } else { 0 }, q, negative)
+}
+
+fn encode(c: u128, q: i64, negative: bool, p: i64) -> u128 {
+    let (mask, k, bias) = layout(p);
+    let sign = if negative { mask } else { 0 };
+    if c >= INF {
+        if c == INF { return sign | (mask - (mask >> 4)); }
+        if c == SNAN { return sign | (mask - (mask >> 6)); }
+        return sign | (mask - (mask >> 5));
+    }
+    let e = (q + bias) as u128;
+    if c < 1u128 << k { return sign | (e << k) | c; }
+    sign | (mask - (mask >> 2)) | (e << (k - 2)) | (c - (1u128 << k))
+}
+
+fn exception(p: i64, invalid: bool) -> (u128, u8) {
+    (encode(QNAN, 0, false, p), if invalid { flags::INVALID } else { 0 })
+}
+
+fn overflow(negative: bool, p: i64, max_q: i64, mode: u8) -> (u128, u8) {
+    let inward = mode == rounding::TO_ZERO
+        || (mode == rounding::DOWN && !negative) || (mode == rounding::UP && negative);
+    let c = if inward { limit(p) - 1 } else { INF };
+    (encode(c, max_q, negative, p), flags::OVERFLOW | flags::INEXACT)
+}
+
+// Return the truncated coefficient and the discarded fraction classified
+// as 0 = exact, 1 = below halfway, 5 = halfway, 6 = above halfway.
+fn discard(h: u128, l: u128, n: i64, sticky: bool) -> (u128, u8) {
+    if n > 72 { return (0, (h != 0 || l != 0 || sticky) as u8); }
+    let word = if n > 36 { h } else { l };
+    let d = pow10(if n > 36 { n - 36 } else { n });
+    let q = word / d;
+    let rest = word - q * d;
+    let digit = rest / (d / 10);
+    let lost = sticky || (n > 36 && l != 0) || rest != digit * (d / 10);
+    let c = if n <= 36 && h != 0 { h * pow10(36 - n) + q } else { q };
+    if digit == 0 && !lost { return (c, 0); }
+    if digit < 5 { return (c, 1); }
+    if digit == 5 && !lost { return (c, 5); }
+    (c, 6)
+}
+
+fn increment(c: u128, tail: u8, negative: bool, mode: u8) -> bool {
+    if mode == rounding::NEAREST_EVEN { return tail > 5 || (tail == 5 && c & 1 != 0); }
+    if mode == rounding::NEAREST_AWAY { return tail >= 5; }
+    if mode == rounding::DOWN { return negative && tail != 0; }
+    mode == rounding::UP && !negative && tail != 0
+}
+
+// Round just once after both the precision cut and the exponent constraint.
+// Decimal underflow follows the General Decimal Arithmetic convention of
+// checking for tininess before rounding and also requiring inexactness.
+fn pack(h: u128, l: u128, mut q: i64, negative: bool, sticky: bool,
+    p: i64, mode: u8) -> (u128, u8) {
+    if mode > rounding::NEAREST_AWAY { return exception(p, true); }
+    let (_, _, bias) = layout(p);
+    let low = -bias;
+    let high = bias - 2 * p + 3;
+    if h == 0 && l == 0 {
+        return (encode(0, q.max(low).min(high), negative, p), 0);
+    }
+    if h == 0 && l < limit(p) && q >= low && q <= high {
+        return (encode(l, q, negative, p), 0);
+    }
+    let len = length(h, l);
+    if len + q > p + high { return overflow(negative, p, high, mode); }
+    if q > high {
+        return (encode(l * pow10(q - high), high, negative, p), 0);
+    }
+    let cut = (len - p).max(low - q);
+    let (mut c, tail) = discard(h, l, cut, sticky);
+    let mut status = 0u8;
+    if tail != 0 {
+        status = flags::INEXACT;
+        if len + q < low + p { status |= flags::UNDERFLOW; }
+        if increment(c, tail, negative, mode) { c += 1; }
+    }
+    q += cut;
+    if c == limit(p) {
+        if q == high { return overflow(negative, p, high, mode); }
+        c /= 10;
+        q += 1;
+    }
+    (encode(c, q, negative, p), status)
+}
+
+fn parts(negative: bool, c: u128, q: i32, p: i64, mode: u8) -> (u128, u8) {
+    pack(c / BASE, c % BASE, q as i64, negative, false, p, mode)
+}
+
+// Exact product, with base-10^18 subdigits so each partial product fits.
+fn product(a: u128, b: u128) -> (u128, u128) {
+    let ah = a / HALF_BASE;
+    let al = a - ah * HALF_BASE;
+    let bh = b / HALF_BASE;
+    let bl = b - bh * HALF_BASE;
+    let ll = al * bl;
+    let carry = ll / HALF_BASE;
+    let mid = al * bh + ah * bl + carry;
+    let high = mid / HALF_BASE;
+    (ah * bh + high, (mid - high * HALF_BASE) * HALF_BASE + (ll - carry * HALF_BASE))
+}
+
+fn shift_left(h: u128, l: u128, n: i64) -> (u128, u128) {
+    if n == 0 { return (h, l); }
+    if n >= 36 { return (l * pow10(n - 36), 0); }
+    let scale = pow10(n);
+    let boundary = pow10(36 - n);
+    let top = l / boundary;
+    (h * scale + top, (l - top * boundary) * scale)
+}
+
+fn shift_right(h: u128, l: u128, n: i64) -> (u128, u128) {
+    if n >= 72 { return (0, 0); }
+    if n >= 36 { return (0, h / pow10(n - 36)); }
+    let d = pow10(n);
+    let high = h / d;
+    (high, (h - high * d) * pow10(36 - n) + l / d)
+}
+
+// qa >= qb. Preserve up to 71 digits. If the exponent gap is any
+// larger, the first operand has 71 digits and the second has at most
+// 67 after shifting. Cancellation cannot expose a discarded digit.
+fn aligned(ah: u128, al: u128, qa: i64, sa: bool,
+    bh: u128, bl: u128, qb: i64, sb: bool, p: i64, mode: u8) -> (u128, u8) {
+    if ah == 0 && al == 0 {
+        if bh == 0 && bl == 0 {
+            let negative = if sa == sb { sa } else { mode == rounding::DOWN };
+            return pack(0, 0, qb, negative, false, p, mode);
+        }
+        return pack(bh, bl, qb, sb, false, p, mode);
+    }
+    let gap = qa - qb;
+    let left = if gap <= 3 { gap } else { gap.min(71 - length(ah, al)) };
+    let right = gap - left;
+    let q = qb + right;
+    let (a, x) = shift_left(ah, al, left);
+    let mut b = bh;
+    let mut y = bl;
+    let mut sticky = false;
+    if right != 0 {
+        let (high, low) = shift_right(bh, bl, right);
+        b = high;
+        y = low;
+        if right >= 72 {
+            sticky = bh != 0 || bl != 0;
+        } else if right >= 36 {
+            sticky = bl != 0 || bh != low * pow10(right - 36);
+        } else {
+            sticky = bl % pow10(right) != 0;
+        }
+    }
+    if sa == sb {
+        let l = x + y;
+        let carry = l >= BASE;
+        let h = a + b + carry as u128;
+        return pack(h, if carry { l - BASE } else { l }, q, sa, sticky, p, mode);
+    }
+    if a == b && x == y {
+        return pack(0, 0, qb, mode == rounding::DOWN, false, p, mode);
+    }
+    if a < b || (a == b && x < y) {
+        let borrow = y < x;
+        let l = if borrow { BASE + y - x } else { y - x };
+        return pack(b - a - borrow as u128, l, q, sb, false, p, mode);
+    }
+    // For A - (B + tail), retain A - B - 1 with a nonzero remainder.
+    let sub = y + sticky as u128;
+    let borrow = x < sub;
+    let l = if borrow { BASE + x - sub } else { x - sub };
+    pack(a - b - borrow as u128, l, q, sa, sticky, p, mode)
+}
+
+fn add(a: u128, b: u128, p: i64, mode: u8) -> (u128, u8) {
+    if mode > rounding::NEAREST_AWAY { return exception(p, true); }
+    let (x, ex, sx) = unpack(a, p);
+    let (y, ey, sy) = unpack(b, p);
+    if x > INF || y > INF { return exception(p, x == SNAN || y == SNAN); }
+    if x == INF || y == INF {
+        if x == y && sx != sy { return exception(p, true); }
+        return (encode(INF, 0, if x == INF { sx } else { sy }, p), 0);
+    }
+    if ex >= ey { return aligned(0, x, ex, sx, 0, y, ey, sy, p, mode); }
+    aligned(0, y, ey, sy, 0, x, ex, sx, p, mode)
+}
+
+fn mul(a: u128, b: u128, p: i64, mode: u8) -> (u128, u8) {
+    if mode > rounding::NEAREST_AWAY { return exception(p, true); }
+    let (x, ex, sx) = unpack(a, p);
+    let (y, ey, sy) = unpack(b, p);
+    if x > INF || y > INF { return exception(p, x == SNAN || y == SNAN); }
+    if x == INF || y == INF {
+        if x == 0 || y == 0 { return exception(p, true); }
+        return (encode(INF, 0, sx != sy, p), 0);
+    }
+    if p < 34 { return pack(0, x * y, ex + ey, sx != sy, false, p, mode); }
+    let (h, l) = product(x, y);
+    pack(h, l, ex + ey, sx != sy, false, p, mode)
+}
+
+fn fused(a: u128, b: u128, c: u128, p: i64, mode: u8) -> (u128, u8) {
+    if mode > rounding::NEAREST_AWAY { return exception(p, true); }
+    let (x, ex, sx) = unpack(a, p);
+    let (y, ey, sy) = unpack(b, p);
+    let (z, ez, sz) = unpack(c, p);
+    if (x == INF && y == 0) || (x == 0 && y == INF) { return exception(p, true); }
+    if x > INF || y > INF || z > INF {
+        return exception(p, x == SNAN || y == SNAN || z == SNAN);
+    }
+    let negative = sx != sy;
+    if x == INF || y == INF {
+        if z == INF && negative != sz { return exception(p, true); }
+        return (encode(INF, 0, negative, p), 0);
+    }
+    if z == INF { return (encode(INF, 0, sz, p), 0); }
+    let (h, l) = product(x, y);
+    let q = ex + ey;
+    if q >= ez { return aligned(h, l, q, negative, 0, z, ez, sz, p, mode); }
+    aligned(0, z, ez, sz, h, l, q, negative, p, mode)
+}
+
+// Remove trailing decimal zeros only as far as the preferred exponent.
+fn trim(mut c: u128, mut q: i64, preferred: i64) -> (u128, i64) {
+    while q + 8 <= preferred && c % 100_000_000 == 0 {
+        c /= 100_000_000;
+        q += 8;
+    }
+    while q < preferred && c % 10 == 0 {
+        c /= 10;
+        q += 1;
+    }
+    (c, q)
+}
+
+// Generate the first p+1 significant quotient digits, or stop when the
+// division terminates. For a full u128 denominator, rem*10 may overflow.
+// In that case divide by floor(y/10) and correct the trial digit once.
+fn ratio(x: u128, y: u128, negative: bool, preferred: i64, p: i64, mode: u8) -> (u128, u8) {
+    if mode > rounding::NEAREST_AWAY { return exception(p, true); }
+    if y == 0 {
+        if x == 0 { return exception(p, true); }
+        return (encode(INF, 0, negative, p), flags::DIV_BY_ZERO);
+    }
+    if x == 0 { return pack(0, 0, preferred, negative, false, p, mode); }
+    let mut c = x / y;
+    let mut rem = x - c * y;
+    let mut q = preferred;
+    while c < limit(p) && rem != 0 {
+        if rem < INF {
+            let n = rem * 10_000;
+            let next = n / y;
+            rem = n - next * y;
+            c = c * 10_000 + next;
+            q -= 4;
+        } else {
+            let d = y / 10;
+            let next = rem / d;
+            let upper = (rem - next * d) * 10;
+            let lower = next * (y - d * 10);
+            if upper < lower {
+                c = c * 10 + next - 1;
+                rem = y - (lower - upper);
+            } else {
+                c = c * 10 + next;
+                rem = upper - lower;
+            }
+            q -= 1;
+        }
+    }
+    if rem == 0 && q < preferred {
+        let (m, e) = trim(c, q, preferred);
+        c = m;
+        q = e;
+    }
+    pack(c / BASE, c % BASE, q, negative, rem != 0, p, mode)
+}
+
+fn div(a: u128, b: u128, p: i64, mode: u8) -> (u128, u8) {
+    if mode > rounding::NEAREST_AWAY { return exception(p, true); }
+    let (x, ex, sx) = unpack(a, p);
+    let (y, ey, sy) = unpack(b, p);
+    if x > INF || y > INF { return exception(p, x == SNAN || y == SNAN); }
+    if x == INF {
+        if y == INF { return exception(p, true); }
+        return (encode(INF, 0, sx != sy, p), 0);
+    }
+    if y == INF {
+        let (_, _, bias) = layout(p);
+        return (encode(0, -bias, sx != sy, p), 0);
+    }
+    ratio(x, y, sx != sy, ex - ey, p, mode)
+}
+
+// Compute the first p+1 digits of sqrt(c*10^q).
+fn sqrt(x: u128, p: i64, mode: u8) -> (u128, u8) {
+    if mode > rounding::NEAREST_AWAY { return exception(p, true); }
+    let (c, q, negative) = unpack(x, p);
+    if c > INF { return exception(p, c == SNAN); }
+    let preferred = q >> 1;
+    if c == 0 { return (encode(0, preferred, negative, p), 0); }
+    if negative { return exception(p, true); }
+    if c == INF { return (encode(INF, 0, false, p), 0); }
+    let odd = q & 1;
+    let extra = p + 1 - ((digits(c) + odd + 1) >> 1);
+    let k = p >> 1;
+    let b = pow10(k);
+    let h = c * pow10(odd + 2 * (extra - k));
+    let start = pow10(p + 1 - k) as u64;
+    root_blocks(h, 0, b, start, preferred - extra, preferred, false, p, mode)
+}
+
+// Integer square root of h*b^2 + tail. The leading root a is at least
+// b, so omitting the low digit's square can overestimate it by at most
+// one. Compare the exact remainder to decide the correction and sticky bit.
+fn root_blocks(h: u128, tail: u128, b: u128, mut a: u64, q: i64, preferred: i64,
+    sticky: bool, p: i64, mode: u8) -> (u128, u8) {
+    loop {
+        let next = (a + (h / a as u128) as u64) >> 1;
+        if next >= a { break; }
+        a = next;
+    }
+    let n = (h - a as u128 * a as u128) * b + tail / b;
+    let d = (a << 1) as u128;
+    let trial = n / d;
+    let rem = (n - trial * d) * b + tail % b;
+    let square = trial * trial;
+    let m = a as u128 * b + trial - (rem < square) as u128;
+    if rem == square && !sticky {
+        let (v, e) = trim(m, q, preferred);
+        return pack(0, v, e, false, false, p, mode);
+    }
+    pack(0, m, q, false, true, p, mode)
+}
+
+// The argument is nonzero. The result is floor((c*10^n)^2).
+fn square(c: u128, n: i64) -> (u128, u128) {
+    let (h, l) = product(c, c);
+    if n < 0 { return shift_right(h, l, -2 * n); }
+    shift_left(h, l, 2 * n)
+}
+
+// Keep p+1 digits of the larger input so its scaled square is exact.
+// A discarded fraction of the smaller square cannot change floor(sqrt)
+// and matters only when the integer radicand is a perfect square.
+fn hypot(a: u128, b: u128, p: i64, mode: u8) -> (u128, u8) {
+    if mode > rounding::NEAREST_AWAY { return exception(p, true); }
+    let (x, ex, _) = unpack(a, p);
+    let (y, ey, _) = unpack(b, p);
+    if x == SNAN || y == SNAN { return exception(p, true); }
+    if x == INF || y == INF { return (encode(INF, 0, false, p), 0); }
+    if x == QNAN || y == QNAN { return exception(p, false); }
+    let preferred = ex.min(ey);
+    if x == 0 || y == 0 {
+        if ex >= ey { return aligned(0, x, ex, false, 0, y, ey, false, p, mode); }
+        return aligned(0, y, ey, false, 0, x, ex, false, p, mode);
+    }
+    let scale = (ex + digits(x)).max(ey + digits(y)) - p - 1;
+    let (xh, xl) = square(x, ex - scale);
+    let (yh, yl) = square(y, ey - scale);
+    let gap = scale - preferred;
+    let smaller = if ex < ey { x } else { y };
+    let sticky = gap >= p || (gap > 0 && smaller % pow10(gap) != 0);
+    let carry = xl + yl >= BASE;
+    let h = xh + yh + carry as u128;
+    let l = if carry { xl + yl - BASE } else { xl + yl };
+    let k = p >> 1;
+    let block = pow10(k);
+    let divisor = block * block;
+    let lead = h * pow10(36 - 2 * k) + l / divisor;
+    let start = 2 * pow10(p + 1 - k) as u64;
+    root_blocks(lead, l % divisor, block, start, scale, preferred, sticky, p, mode)
+}
+
+// Explicit quantum, for example q=-2 for hundredths. An unavailable
+// exponent or too many digits is invalid. Quantize never raises underflow.
+fn quantize(x: u128, target: i32, p: i64, mode: u8) -> (u128, u8) {
+    if mode > rounding::NEAREST_AWAY { return exception(p, true); }
+    let (c, q, negative) = unpack(x, p);
+    if c > INF { return exception(p, c == SNAN); }
+    let (_, _, bias) = layout(p);
+    let e = target as i64;
+    if c == INF || e < -bias || e > bias - 2 * p + 3 { return exception(p, true); }
+    if c == 0 || q == e { return (encode(c, e, negative, p), 0); }
+    if e < q {
+        if digits(c) + q - e > p { return exception(p, true); }
+        return (encode(c * pow10(q - e), e, negative, p), 0);
+    }
+    let (m, tail) = discard(0, c, e - q, false);
+    let rounded = m + increment(m, tail, negative, mode) as u128;
+    (encode(rounded, e, negative, p), if tail != 0 { flags::INEXACT } else { 0 })
+}
+
+fn integral(x: u128, p: i64, mode: u8) -> (u128, u8) {
+    if mode > rounding::NEAREST_AWAY { return exception(p, true); }
+    let (c, q, negative) = unpack(x, p);
+    if c > INF { return exception(p, c == SNAN); }
+    if q >= 0 { return (encode(c, q, negative, p), 0); }
+    quantize(x, 0, p, mode)
+}
+
+fn convert(x: u128, from: i64, dest: i64, shift: i32, mode: u8) -> (u128, u8) {
+    if mode > rounding::NEAREST_AWAY { return exception(dest, true); }
+    let (c, q, negative) = unpack(x, from);
+    if c > INF { return exception(dest, c == SNAN); }
+    if c == INF { return (encode(c, 0, negative, dest), 0); }
+    pack(0, c, q + shift as i64, negative, false, dest, mode)
+}
+
+fn integer(x: u128, p: i64, bits: i64, signed: bool) -> Option<u128> {
+    let (c, q, negative) = unpack(x, p);
+    if c == 0 { return Some(0); }
+    if c >= INF || (negative && !signed) || q > 38 { return None; }
+    if q <= -34 { return Some(0); }
+    let mut v = c;
+    if q < 0 {
+        v /= pow10(-q);
+    } else if q > 0 {
+        let scale = pow10(q);
+        if c > u128::MAX / scale { return None; }
+        v *= scale;
+    }
+    if signed {
+        let top = 1u128 << (bits - 1);
+        if v > top || (v == top && !negative) { return None; }
+    } else if bits < 128 && v >= 1u128 << bits {
+        return None;
+    }
+    if negative { Some(0u128.wrapping_sub(v)) } else { Some(v) }
+}
+
+// Compare magnitudes including zeros and infinities. The rescaled
+// coefficient in the equal-adjusted-exponent case still has <= p digits.
+fn compare_abs(x: u128, ex: i64, y: u128, ey: i64) -> i64 {
+    if ex == ey || x == 0 || y == 0 || x == INF || y == INF {
+        if x == y { return 0; }
+        return if x < y { -1 } else { 1 };
+    }
+    let a = ex + digits(x);
+    let b = ey + digits(y);
+    if a < b { return -1; }
+    if a > b { return 1; }
+    let left = if ex > ey { x * pow10(ex - ey) } else { x };
+    let right = if ey > ex { y * pow10(ey - ex) } else { y };
+    if left == right { return 0; }
+    if left < right { -1 } else { 1 }
+}
+
+fn compare(a: u128, b: u128, p: i64) -> i64 {
+    let (x, ex, sx) = unpack(a, p);
+    let (y, ey, sy) = unpack(b, p);
+    if x > INF || y > INF { return 2; }
+    if x == 0 && y == 0 { return 0; }
+    if sx != sy { return if sx { -1 } else { 1 }; }
+    let order = compare_abs(x, ex, y, ey);
+    if sx { -order } else { order }
+}
+
+fn canonical(x: u128, p: i64) -> u128 {
+    let (c, q, negative) = unpack(x, p);
+    encode(c, q, negative, p)
+}
+
+fn normalize(x: u128, p: i64) -> u128 {
+    let (c, q, negative) = unpack(x, p);
+    if c == 0 { return encode(0, 0, negative, p); }
+    if c > INF { return encode(QNAN, 0, false, p); }
+    if c == INF { return encode(INF, 0, negative, p); }
+    let (_, _, bias) = layout(p);
+    let (m, e) = trim(c, q, bias - 2 * p + 3);
+    encode(m, e, negative, p)
+}
+
+fn subnormal(x: u128, p: i64) -> bool {
+    let (c, q, _) = unpack(x, p);
+    let (_, _, bias) = layout(p);
+    c != 0 && c < INF && q + digits(c) < p - bias
+}
+
+fn adjacent(x: u128, up: bool, p: i64) -> u128 {
+    let (c, q, negative) = unpack(x, p);
+    if c > INF { return encode(QNAN, 0, false, p); }
+    let (_, _, bias) = layout(p);
+    let high = bias - 2 * p + 3;
+    let cap = limit(p);
+    let away = up != negative;
+    if c == INF {
+        if away { return encode(INF, 0, negative, p); }
+        return encode(cap - 1, high, negative, p);
+    }
+    if c == 0 { return encode(1, -bias, !up, p); }
+    let n = (p - digits(c)).min(q + bias);
+    let e = q - n;
+    let m = c * pow10(n);
+    if away {
+        if m + 1 < cap { return encode(m + 1, e, negative, p); }
+        if e == high { return encode(INF, 0, negative, p); }
+        return encode(cap / 10, e + 1, negative, p);
+    }
+    if m == cap / 10 && e > -bias { return encode(cap - 1, e - 1, negative, p); }
+    encode(m - 1, e, negative, p)
+}
+
+// (a*b) mod d for 0 <= a,b < d < 2*10^34. The high limb is below d.
+// Four decimal digits at a time keep each intermediate below 2*10^38.
+fn product_mod(a: u128, b: u128, d: u128) -> u128 {
+    let (mut r, mut l) = product(a, b);
+    let mut divisor = 100_000_000_000_000_000_000_000_000_000_000u128;
+    loop {
+        let digit = l / divisor;
+        r = (r * 10_000 + digit) % d;
+        if divisor == 1 { return r; }
+        l -= digit * divisor;
+        divisor /= 10_000;
+    }
+}
+
+fn reduce(mut x: u128, mut gap: i64, d: u128, p: i64) -> u128 {
+    x %= d;
+    if p == 34 && gap > 512 {
+        let mut shift = 0i64;
+        while (gap >> shift) > 34 { shift += 1; }
+        let mut power = pow10(gap >> shift) % d;
+        while shift > 0 {
+            shift -= 1;
+            power = product_mod(power, power, d);
+            if (gap >> shift) & 1 != 0 { power = power * 10 % d; }
+        }
+        return product_mod(x, power, d);
+    }
+    let n = 38 - p;
+    let factor = pow10(n);
+    while gap >= n && x != 0 {
+        x = x * factor % d;
+        gap -= n;
+    }
+    if x == 0 || gap == 0 { return x; }
+    x * pow10(gap) % d
+}
+
+// Reduce modulo twice the denominator to retain the quotient parity.
+// Even a quotient with thousands of digits never needs to be materialized.
+fn residue(a: u128, b: u128, p: i64, nearest: bool) -> (u128, u8) {
+    let (x, ex, sx) = unpack(a, p);
+    let (y, ey, _) = unpack(b, p);
+    if x > INF || y > INF { return exception(p, x == SNAN || y == SNAN); }
+    if x == INF || y == 0 { return exception(p, true); }
+    if y == INF { return (encode(x, ex, sx, p), 0); }
+    let q = ex.min(ey);
+    if x == 0 { return (encode(0, q, sx, p), 0); }
+    if ey - q + digits(y) > p + 1 { return (encode(x, ex, sx, p), 0); }
+    let divisor = y * pow10(ey - q);
+    let twice = divisor * 2;
+    let r2 = if ex == q { x % twice } else { reduce(x, ex - q, twice, p) };
+    let odd = r2 >= divisor;
+    let r = if odd { r2 - divisor } else { r2 };
+    if nearest && (r * 2 > divisor || (r * 2 == divisor && odd)) {
+        return (encode(divisor - r, q, !sx, p), 0);
+    }
+    (encode(r, q, sx, p), 0)
+}
+
+fn split(x: u128, p: i64) -> (u128, i32) {
+    let (c, q, negative) = unpack(x, p);
+    if c > INF { return (encode(QNAN, 0, false, p), 0); }
+    if c == 0 || c == INF { return (encode(c, q, negative, p), 0); }
+    let n = digits(c);
+    (encode(c, -n, negative, p), (q + n) as i32)
+}
