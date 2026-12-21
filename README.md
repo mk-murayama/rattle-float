@@ -138,6 +138,6 @@ python -m pip install -r requirements.txt
 ./verify.sh
 ```
 
-See [verification and benchmarks](docs/verification.md) for the optional Cargo SBF build, exhaustive checks, browser tests and comparisons against Berkeley SoftFloat and GCC. Edit the kernels in [src/](src/) and run `python3 tools/generate.py` to regenerate the distributable modules.
+See [verification and benchmarks](docs/verification.md) for the optional Cargo SBF build, exhaustive checks, browser tests and comparisons against Berkeley SoftFloat, MPFR and GCC. The [Rattle Kit check](docs/verification.md#rattle-kit) also tests IDL compatibility and replays the demo using Rattle Wire. Edit the kernels in [src/](src/) and run `python3 tools/generate.py` to regenerate the distributable modules.
 
 The [API reference](docs/API.md) describes rounding, exceptional values, supported IEEE 754 operations and wire conventions. This independent project has no security audit. [Report an issue](https://github.com/mk-murayama/rattle-float/issues).

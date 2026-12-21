@@ -140,6 +140,6 @@ python -m pip install -r requirements.txt
 ./verify.sh
 ```
 
-Solana Rust 版のビルド、総当たり検証、ブラウザテスト、Berkeley SoftFloat・GCC との照合手順を[検証資料](docs/verification.md)にまとめています。演算を変更するときは [src/](src/) を編集し、`python3 tools/generate.py` を実行して配布ファイルを更新してください。
+Solana Rust 版のビルド、総当たり検証、ブラウザテスト、Berkeley SoftFloat・MPFR・GCC との照合手順を[検証資料](docs/verification.md)にまとめています。[Rattle Kit との互換性テスト](docs/verification.md#rattle-kit)では、命令定義の差分と Rattle Wire で送信した軌道計算の結果も確認できます。演算を変更するときは [src/](src/) を編集し、`python3 tools/generate.py` を実行して配布ファイルを更新してください。
 
 丸め、特殊値、IEEE 754 の対応範囲、バイト列の仕様は [API リファレンス](docs/API.ja.md)を参照してください。独立したプロジェクトで、第三者によるセキュリティ監査は受けていません。[不具合を報告する](https://github.com/mk-murayama/rattle-float/issues)

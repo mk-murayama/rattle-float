@@ -6,11 +6,13 @@
 
 `./verify.sh` は配布ファイルの再生成、ホスト側の比較、Rattle のビルド、LiteSVM での検証を行います。`--exhaustive` では、8・16ビットの全符号化と FP8 の全入力ペアを VM で検証し、ホスト側で FP8 の全入力組と全丸めモードの積和演算を調べます。`--rust-sbf` を付けると、別途 Solana Rust でビルドしたプログラムも VM で実行します。
 
-拡張検証の結果は、Rattle のテスト用プログラムが **4,668,004 件**、Solana Rust のテスト用プログラムが **657,242 件** です。GCC と Berkeley SoftFloat を使った大規模な比較はホスト側で別に実行しています。16ビットの四則演算の総当たりは下記の `--pairs` で再現できます。より広い形式の検証には境界値とサンプルを使っています。
+拡張検証の結果は、Rattle のテスト用プログラムが **4,668,004 件**、Solana Rust のテスト用プログラムが **657,242 件** です。GCC、Berkeley SoftFloat、MPFR を使った大規模な比較はホスト側で別に実行しています。16ビットの四則演算の総当たりは下記の `--pairs` で再現できます。より広い形式の検証には境界値とサンプルを使っています。
 
 二進と十進の間は48方向をテストしています。GCC 14.2.0 と比較した24方向・6億件のうち、`d128` への変換で2,382件の差がありました。すべて十進34桁に正確に収まる整数で、ゼロ方向に近づく丸めが指定されたときに GCC の係数が1小さくなる例です。元のビット列から整数演算だけで値と指数を復元すると全件で Rattle Float と一致しました。[再現用のプログラム](../tests/check_casts.py)も同梱しています。
 
 CU 表は、入力の読み取りやログ出力も含む命令全体の実測最大値です。実際の最大消費量は入力、コンパイラ、呼び出し元で変わります。残高の処理や本番導入の前には、対象のプログラムで別途検証してください。
+
+追加テストの `./tests/mpfr.sh 5000000` では二進8形式の積和・距離・平方根・余りを照合します。`python3 tests/kit.py ../rattle-kit` では、Rattle Wire の命令データを LiteSVM に渡し、軌道の記録と照合します。いずれも任意のテストです。
 
 ## Reproduce
 
@@ -91,6 +93,16 @@ done
 
 All 2 × 5 × 2³² × 4 = **171,798,691,840** comparisons of addition, subtraction, multiplication and division passed, including status checks. These are host calls into the same arithmetic kernels.
 
+### MPFR
+
+The [MPFR comparator](../tests/mpfr.c) requires a C compiler and MPFR and GMP development files on 64-bit Linux. The reference run used [MPFR 4.2.2](https://www.mpfr.org/) and GMP 6.3.0. The helper decodes raw words directly into exact MPFR values. It sets the exponent range and precision of each destination and applies `mpfr_subnormalize` to handle gradual underflow.
+
+```sh
+./tests/mpfr.sh 5000000
+```
+
+Each finite input triple gives 13 checks. Fused multiply-add, hypotenuse and square root use nearest-even, toward zero, toward −∞ and toward +∞. The square root input is the absolute value of the first operand. IEEE remainder uses its fixed nearest-even quotient rule with a nonzero divisor. Across eight binary formats, **520,000,000** comparisons passed. The checks include zero signs, overflow and inexact flags. The underflow bit is checked in the SoftFloat and VM suites because MPFR may flag an exact subnormal during subnormalization.
+
 ### GCC decimal BID
 
 The [C reference](../tests/bid.c) uses `_Decimal32`, `_Decimal64` and `_Decimal128` with GCC's BID runtime. The [Rust comparator](../tests/bid.rs) checks result words under five modes after canonicalizing NaN payloads. The reference run used GCC 14.2.0 on x86-64 Linux.
@@ -139,6 +151,24 @@ The larger test dispatcher always reads three 128-bit input fields and a mode an
 | `d128` | 4,237 | 4,043 | 9,149 | 4,394 | 5,644 | 9,906 | 62,864 |
 
 Large exponent gaps can make remainder expensive. Always measure a complete transaction with representative inputs. The measurements cover the sampled inputs. Worst-case bounds and an independent security audit remain open.
+
+## Rattle Kit
+
+[tests/kit.py](../tests/kit.py) builds the demo from source and loads a local copy of [Rattle Kit](https://github.com/mk-murayama/rattle-kit/tree/882546a539c6917aea5ade662f41fe43a8719b11). It checks the generated IDL, encodes each instruction with Rattle Wire and verifies the byte order before running it in LiteSVM. Each of the **2,640** projected coordinate pairs, contact bits and CU measurements matched the browser trace.
+
+```sh
+work=$(mktemp -d)
+git clone https://github.com/mk-murayama/rattle-kit.git "$work/kit"
+git -C "$work/kit" checkout 882546a539c6917aea5ade662f41fe43a8719b11
+python3 tests/kit.py "$work/kit"
+```
+
+A checkout of Rattle Float with the initial commit can also compare IDLs. With the earlier IDL, Rattle Diff in strict mode reported nine added instructions and no changes to the first 24.
+
+```sh
+git show f1e2b5ff1cd5afc324ca89de795550a3f91dbaa1:demo.json > "$work/before.json"
+python3 tests/kit.py "$work/kit" --before "$work/before.json"
+```
 
 ## Browser and generated assets
 
